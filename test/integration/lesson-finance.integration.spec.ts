@@ -173,6 +173,7 @@ describe('Lesson transitions, balances and payouts with PostgreSQL', () => {
       where: { id: row.id },
       data: {
         status: LessonStatus.COMPLETED,
+        scheduledAt: completedAt,
         completedAt,
         price: '100.25',
         teacherRate: '50.10',
@@ -270,9 +271,10 @@ describe('Lesson transitions, balances and payouts with PostgreSQL', () => {
     await reportService.submit(row.id);
     expect(notifier.queueReport).toHaveBeenCalledTimes(1);
     // Move fixture time beyond the window before testing the final calculation.
+    const historicalTime = new Date('2020-01-05T12:00:00Z');
     await prisma.lesson.update({
       where: { id: row.id },
-      data: { completedAt: new Date('2020-01-05T12:00:00Z') },
+      data: { scheduledAt: historicalTime, completedAt: historicalTime },
     });
     const saved = await payouts().calculate({
       teacherId: teacherIds[0],
