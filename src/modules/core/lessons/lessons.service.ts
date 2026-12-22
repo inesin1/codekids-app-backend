@@ -41,6 +41,8 @@ const lessonInclude = {
   student: {
     select: {
       userId: true,
+      lessonPlatform: true,
+      meetingUrl: true,
       user: { omit: { password: true } },
     },
   },
@@ -310,7 +312,15 @@ export class LessonsService {
             .then((lessons) =>
               lessons.map((lesson) => this.withoutDraftReport(lesson)),
             )
-        : this.prisma.lesson.findMany({ ...page, include: lessonInclude }),
+        : this.prisma.lesson
+            .findMany({ ...page, include: lessonInclude })
+            .then((lessons) =>
+              scope?.teacherUserId
+                ? lessons.map((lesson) =>
+                    this.withoutExpiredPersonalLink(lesson),
+                  )
+                : lessons,
+            ),
       this.prisma.lesson.count({ where }),
     ]);
     return paginated(data, total, filters, '/api/lessons', {
@@ -404,7 +414,32 @@ export class LessonsService {
       throw new ForbiddenException('You do not have access to this lesson');
     }
 
-    return scope?.studentUserId ? this.withoutDraftReport(lesson) : lesson;
+    if (scope?.studentUserId) return this.withoutDraftReport(lesson);
+    return scope?.teacherUserId
+      ? this.withoutExpiredPersonalLink(lesson)
+      : lesson;
+  }
+
+  // Личная ссылка ученика действует и на уроках с другим преподавателем,
+  // поэтому прошедший или отменённый урок её не раскрывает
+  withoutExpiredPersonalLink<
+    T extends {
+      status: LessonStatus;
+      scheduledAt: Date;
+      durationMinutes: number;
+      student: { meetingUrl: string | null };
+    },
+  >(lesson: T): T {
+    const joinableUntil =
+      lesson.scheduledAt.getTime() +
+      lesson.durationMinutes * MINUTE_MS +
+      JOIN_GRACE_MS;
+    const isActive =
+      lesson.status === LessonStatus.SCHEDULED ||
+      lesson.status === LessonStatus.COMPLETED;
+    return isActive && joinableUntil > Date.now()
+      ? lesson
+      : { ...lesson, student: { ...lesson.student, meetingUrl: null } };
   }
 
   // Prisma не умеет фильтровать связь «к одному» внутри select

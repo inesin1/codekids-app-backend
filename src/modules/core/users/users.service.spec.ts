@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { Role } from '../../../generated/client';
+import { LessonPlatform, Role } from '../../../generated/client';
 import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { UsersService } from './users.service';
@@ -20,7 +20,9 @@ describe('UsersService student access', () => {
   let tx: {
     user: { create: jest.Mock; findUnique: jest.Mock; update: jest.Mock };
     refreshToken: { deleteMany: jest.Mock };
+    studentProfile: { findUnique: jest.Mock; update: jest.Mock };
   };
+  let auditRecord: jest.Mock;
 
   beforeEach(() => {
     tx = {
@@ -52,7 +54,9 @@ describe('UsersService student access', () => {
         }),
       },
       refreshToken: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      studentProfile: { findUnique: jest.fn(), update: jest.fn() },
     };
+    auditRecord = jest.fn();
     prisma = {
       user: {
         create: jest.fn().mockResolvedValue({
@@ -88,8 +92,87 @@ describe('UsersService student access', () => {
     tx.user.create = prisma.user.create;
     service = new UsersService(
       prisma as unknown as PrismaService,
-      { record: jest.fn() } as unknown as AuditService,
+      { record: auditRecord } as unknown as AuditService,
     );
+  });
+
+  it('saves the platform and keeps the link out of the audit log', async () => {
+    tx.studentProfile.findUnique.mockResolvedValue({ meetingUrl: null });
+
+    await service.setLessonPlatform('student-1', {
+      lessonPlatform: LessonPlatform.GOOGLE_MEET,
+      meetingUrl: 'https://meet.example.test/kid',
+    });
+
+    expect(tx.studentProfile.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: 'student-1' },
+        data: {
+          lessonPlatform: 'GOOGLE_MEET',
+          meetingUrl: 'https://meet.example.test/kid',
+        },
+      }),
+    );
+    expect(auditRecord).toHaveBeenCalledWith(
+      {
+        action: 'user.updated',
+        entityType: 'User',
+        entityId: 'student-1',
+        details: { lessonPlatform: 'GOOGLE_MEET', meetingUrlChanged: true },
+      },
+      tx,
+    );
+  });
+
+  it('does not report an unchanged link as changed', async () => {
+    const meetingUrl = 'https://meet.example.test/kid';
+    tx.studentProfile.findUnique.mockResolvedValue({ meetingUrl });
+
+    await service.setLessonPlatform('student-1', {
+      lessonPlatform: LessonPlatform.DISCORD,
+      meetingUrl,
+    });
+
+    expect(auditRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ details: { lessonPlatform: 'DISCORD' } }),
+      tx,
+    );
+  });
+
+  it('rejects a platform for a user without a student profile', async () => {
+    tx.studentProfile.findUnique.mockResolvedValue(null);
+
+    await expect(
+      service.setLessonPlatform('teacher-1', {
+        lessonPlatform: null,
+        meetingUrl: null,
+      }),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(tx.studentProfile.update).not.toHaveBeenCalled();
+  });
+
+  it('stores the platform of a new student in the student profile', async () => {
+    await service.createStudent({
+      firstName: 'Alex',
+      lastName: 'Kid',
+      contacts: [],
+      lessonPlatform: LessonPlatform.TELEMOST,
+      meetingUrl: 'https://telemost.example.test/kid',
+    });
+
+    const [[{ data }]] = prisma.user.create.mock.calls as unknown as [
+      [{ data: object }],
+    ];
+    expect(data).toMatchObject({
+      studentProfile: {
+        create: {
+          lessonPlatform: 'TELEMOST',
+          meetingUrl: 'https://telemost.example.test/kid',
+        },
+      },
+    });
+    expect(data).not.toHaveProperty('lessonPlatform');
+    expect(data).not.toHaveProperty('meetingUrl');
   });
 
   it('creates a student without login credentials and normalizes contacts', async () => {

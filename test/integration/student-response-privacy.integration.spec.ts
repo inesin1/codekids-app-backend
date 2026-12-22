@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import {
+  LessonPlatform,
   LessonReportStatus,
   LessonStatus,
   RescheduleRequestType,
@@ -34,6 +35,8 @@ const HIDDEN_FROM_STUDENT = [
   'staffRoles',
   'telegramChatId',
   'telegramBindingVersion',
+  'parentName',
+  'balance',
 ];
 
 const leakedKeys = (response: unknown) => {
@@ -48,7 +51,9 @@ const toJson = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 const user = { omit: { password: true } } as const;
 const fullLesson = {
   teacher: { include: { user } },
-  student: { select: { userId: true, user } },
+  student: {
+    select: { userId: true, lessonPlatform: true, meetingUrl: true, user },
+  },
   enrollment: {
     select: { id: true, courseId: true, course: true, meetingUrl: true },
   },
@@ -165,7 +170,13 @@ describe('lesson data visible to each role with PostgreSQL', () => {
       data: {
         ...privateFields('student'),
         firstName: 'Student',
-        studentProfile: { create: {} },
+        studentProfile: {
+          create: {
+            parentName: 'Parent',
+            lessonPlatform: LessonPlatform.TELEMOST,
+            meetingUrl: 'https://telemost.example.test/kid',
+          },
+        },
       },
     }));
     ({ id: staffId } = await prisma.user.create({
@@ -256,7 +267,11 @@ describe('lesson data visible to each role with PostgreSQL', () => {
       status: LessonStatus.COMPLETED,
       durationMinutes: 60,
       teacher: visibleTeacher(),
-      student: { user: { id: studentId, firstName: 'Student' } },
+      student: {
+        lessonPlatform: LessonPlatform.TELEMOST,
+        meetingUrl: 'https://telemost.example.test/kid',
+        user: { id: studentId, firstName: 'Student' },
+      },
       enrollment: {
         meetingUrl: 'https://meet.example.test/class',
         course: { id: courseId },
@@ -446,6 +461,57 @@ describe('lesson data visible to each role with PostgreSQL', () => {
     });
   });
 
+  describe('personal meeting link for TEACHER', () => {
+    const personalLink = 'https://telemost.example.test/kid';
+    const linkFor = async (request: Express.Request, scheduledAt: Date) => {
+      await prisma.lesson.update({
+        where: { id: scheduledLessonId },
+        data: { scheduledAt },
+      });
+      const { student } = await lessons.findById(request, scheduledLessonId);
+      return student.meetingUrl;
+    };
+    const minutesAgo = (minutes: number) =>
+      new Date(Date.now() - minutes * 60 * 1000);
+
+    it('is available before the lesson and until 15 minutes after its end', async () => {
+      const teacher = as(teacherId, Role.TEACHER);
+      expect(await linkFor(teacher, minutesAgo(-60))).toBe(personalLink);
+      expect(await linkFor(teacher, minutesAgo(70))).toBe(personalLink);
+    });
+
+    it('is hidden for a canceled future lesson', async () => {
+      await prisma.lesson.update({
+        where: { id: scheduledLessonId },
+        data: { status: LessonStatus.CANCELED },
+      });
+      expect(
+        await linkFor(as(teacherId, Role.TEACHER), minutesAgo(-60)),
+      ).toBeNull();
+    });
+
+    it('is hidden when a forgotten past lesson is marked completed', async () => {
+      await linkFor(as(staffId, Role.MANAGER), minutesAgo(80));
+      const completed = await lessons.complete(
+        as(teacherId, Role.TEACHER),
+        scheduledLessonId,
+      );
+      expect(completed.student.meetingUrl).toBeNull();
+      await prisma.transaction.deleteMany({
+        where: { lessonId: scheduledLessonId },
+      });
+    });
+
+    it('is hidden for a past lesson that was never closed', async () => {
+      expect(
+        await linkFor(as(teacherId, Role.TEACHER), minutesAgo(80)),
+      ).toBeNull();
+      expect(await linkFor(as(staffId, Role.MANAGER), minutesAgo(80))).toBe(
+        personalLink,
+      );
+    });
+  });
+
   describe.each(fullAccess)('%s keeps the full response', (role, request) => {
     it('for lessons and the report', async () => {
       const lesson = toJson(
@@ -465,8 +531,19 @@ describe('lesson data visible to each role with PostgreSQL', () => {
       const card = await lessons.findById(request(), completedLessonId);
       const report = await reports.findByLessonId(request(), completedLessonId);
 
-      expect(toJson(list.data)).toEqual([lesson]);
-      expect(toJson(card)).toEqual(lesson);
+      // Личная ссылка ученика преподавателю прошедшего урока не нужна
+      const expected =
+        role === Role.TEACHER
+          ? {
+              ...(lesson as object),
+              student: {
+                ...(lesson as { student: object }).student,
+                meetingUrl: null,
+              },
+            }
+          : lesson;
+      expect(toJson(list.data)).toEqual([expected]);
+      expect(toJson(card)).toEqual(expected);
       expect(toJson(report)).toEqual((lesson as { report: unknown }).report);
     });
 

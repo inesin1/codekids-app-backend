@@ -10,6 +10,7 @@ import { Prisma, Role, TelegramRecipientKind } from '../../../generated/client';
 import { CreateUserDto } from './dto/create-user.dto';
 import { CreateStudentDto } from './dto/create-student.dto';
 import { CreateStaffDto } from './dto/create-staff.dto';
+import { LessonPlatformDto } from './dto/lesson-platform.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import {
   ListStudentsQueryDto,
@@ -170,7 +171,15 @@ export class UsersService {
 
   async createStudent(dto: CreateStudentDto) {
     this.assertCredentialPair(dto.login, dto.password);
-    const { birthDate, parentName, password, login, ...userData } = dto;
+    const {
+      birthDate,
+      parentName,
+      lessonPlatform,
+      meetingUrl,
+      password,
+      login,
+      ...userData
+    } = dto;
     const hashedPassword = password ? await bcrypt.hash(password, 10) : null;
     const user = await this.withLoginConflict(() =>
       this.prisma.$transaction(async (tx) => {
@@ -183,6 +192,8 @@ export class UsersService {
             studentProfile: {
               create: {
                 parentName,
+                lessonPlatform,
+                meetingUrl,
               },
             },
             ...(birthDate && { birthDate: new Date(birthDate) }),
@@ -278,6 +289,8 @@ export class UsersService {
             select: {
               userId: true,
               parentName: true,
+              lessonPlatform: true,
+              meetingUrl: true,
               createdAt: true,
               updatedAt: true,
               telegramGroup: { select: { isActive: true } },
@@ -593,6 +606,40 @@ export class UsersService {
     );
 
     return UsersService.withRoles(this.withStudentAge(user));
+  }
+
+  async setLessonPlatform(
+    studentId: string,
+    { lessonPlatform, meetingUrl }: LessonPlatformDto,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const current = await tx.studentProfile.findUnique({
+        where: { userId: studentId },
+        select: { meetingUrl: true },
+      });
+      if (!current) throw new NotFoundException('Student not found');
+
+      const updated = await tx.studentProfile.update({
+        where: { userId: studentId },
+        data: { lessonPlatform, meetingUrl },
+        select: { userId: true, lessonPlatform: true, meetingUrl: true },
+      });
+      await this.audit.record(
+        {
+          action: 'user.updated',
+          entityType: 'User',
+          entityId: studentId,
+          details: {
+            lessonPlatform,
+            ...(meetingUrl !== current.meetingUrl && {
+              meetingUrlChanged: true,
+            }),
+          },
+        },
+        tx,
+      );
+      return updated;
+    });
   }
 
   async delete(id: string) {

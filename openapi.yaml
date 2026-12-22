@@ -244,6 +244,47 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedStudentList'
 
+  /users/students/{id}/lesson-platform:
+    patch:
+      tags: [Users]
+      summary: Set lesson platform and personal meeting link
+      description: 'Roles: ADMIN, MANAGER. Both fields are required; send null to clear.'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LessonPlatformDto'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  userId:
+                    type: string
+                  lessonPlatform:
+                    nullable: true
+                    allOf:
+                      - $ref: '#/components/schemas/LessonPlatform'
+                  meetingUrl:
+                    type: string
+                    nullable: true
+        '400':
+          description: Validation error
+        '403':
+          description: Forbidden
+        '404':
+          description: Student not found
+
   /users/staff:
     post:
       tags: [Users]
@@ -2052,6 +2093,37 @@ components:
         birthDate:
           type: string
           format: date-time
+        lessonPlatform:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/LessonPlatform'
+        meetingUrl:
+          type: string
+          format: uri
+          pattern: '^https://'
+          maxLength: 2048
+          nullable: true
+          description: Required for every platform except DISCORD.
+
+    LessonPlatform:
+      type: string
+      enum: [CODEKIDS, GOOGLE_MEET, TELEMOST, DISCORD]
+
+    LessonPlatformDto:
+      type: object
+      required: [lessonPlatform, meetingUrl]
+      properties:
+        lessonPlatform:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/LessonPlatform'
+        meetingUrl:
+          type: string
+          format: uri
+          pattern: '^https://'
+          maxLength: 2048
+          nullable: true
+          description: May be null only for DISCORD or when lessonPlatform is null.
 
     CreateStaffDto:
       allOf:
@@ -2185,6 +2257,16 @@ components:
           description: Decimal(12,2) student balance; may be negative. Omitted from teacher student lists.
         age:
           type: integer
+          nullable: true
+        lessonPlatform:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/LessonPlatform'
+        meetingUrl:
+          type: string
+          format: uri
+          pattern: '^https://'
+          maxLength: 2048
           nullable: true
         createdAt:
           type: string
@@ -2427,7 +2509,20 @@ components:
         teacher:
           $ref: '#/components/schemas/ProfileWithUser'
         student:
-          $ref: '#/components/schemas/ProfileWithUser'
+          allOf:
+            - $ref: '#/components/schemas/ProfileWithUser'
+            - type: object
+              properties:
+                lessonPlatform:
+                  nullable: true
+                  allOf:
+                    - $ref: '#/components/schemas/LessonPlatform'
+                meetingUrl:
+                  type: string
+                  format: uri
+                  pattern: '^https://'
+                  nullable: true
+                  description: Personal link, used when neither the lesson nor the enrollment has one. For TEACHER it is null once the lesson is canceled, rescheduled or ended more than 15 minutes ago.
         enrollment:
           type: object
           properties:

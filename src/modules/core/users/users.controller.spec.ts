@@ -1,5 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import { Role } from '../../../generated/client';
+import { ROLES_KEY } from '../../common/auth/decorators/roles.decorator';
 import { UsersService } from './users.service';
 import { UsersController } from './users.controller';
 
@@ -128,5 +129,19 @@ describe('UsersController.uploadAvatar', () => {
       'user-1',
       Uint8Array.from(buffer),
     );
+  });
+});
+
+describe('UsersController lesson platform access', () => {
+  const rolesOf = (method: keyof UsersController): unknown =>
+    Reflect.getMetadata(
+      ROLES_KEY,
+      Object.getOwnPropertyDescriptor(UsersController.prototype, method)!
+        .value as object,
+    );
+
+  it('lets managers change the platform but not the rest of the card', () => {
+    expect(rolesOf('setLessonPlatform')).toEqual([Role.ADMIN, Role.MANAGER]);
+    expect(rolesOf('update')).toEqual([Role.ADMIN]);
   });
 });

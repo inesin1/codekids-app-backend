@@ -53,7 +53,14 @@ export const studentMaterialWhere = {
 export const studentLessonSelect = {
   ...lessonFields,
   teacher: { select: { userId: true, user: { select: userSelect } } },
-  student: { select: { userId: true, user: { select: userSelect } } },
+  student: {
+    select: {
+      userId: true,
+      lessonPlatform: true,
+      meetingUrl: true,
+      user: { select: userSelect },
+    },
+  },
   enrollment: {
     select: { id: true, courseId: true, course: true, meetingUrl: true },
   },
