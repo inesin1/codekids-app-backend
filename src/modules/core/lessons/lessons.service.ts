@@ -10,6 +10,7 @@ import { businessDayBounds } from '../../common/business-time';
 import { paginated, paginationArgs } from '../../common/pagination';
 import {
   Prisma,
+  LessonReportStatus,
   LessonStatus,
   DayOfWeek,
   TransactionType,
@@ -22,6 +23,7 @@ import { CreateLessonDto } from './dto/create-lesson.dto';
 import { UpdateLessonDto } from './dto/update-lesson.dto';
 import { GenerateLessonsDto } from './dto/generate-lessons.dto';
 import { RescheduleLessonDto } from './dto/reschedule-lesson.dto';
+import { studentLessonSelect } from './student-select';
 
 // luxon weekday: 1 = понедельник … 7 = воскресенье
 const LUXON_WEEKDAY: Record<DayOfWeek, number> = {
@@ -247,7 +249,6 @@ export class LessonsService {
     scope?: {
       teacherUserId?: string;
       studentUserId?: string;
-      hideInternalNotes?: boolean;
     },
   ) {
     let scheduledAt: { gte: Date; lte: Date };
@@ -264,18 +265,21 @@ export class LessonsService {
       ...(scope?.teacherUserId && { teacherId: scope.teacherUserId }),
       ...(scope?.studentUserId && { studentId: scope.studentUserId }),
     };
-    const [lessons, total] = await Promise.all([
-      this.prisma.lesson.findMany({
-        where,
-        include: lessonInclude,
-        orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
-        ...paginationArgs(filters),
-      }),
+    const page = {
+      where,
+      orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
+      ...paginationArgs(filters),
+    } satisfies Prisma.LessonFindManyArgs;
+    const [data, total] = await Promise.all([
+      scope?.studentUserId
+        ? this.prisma.lesson
+            .findMany({ ...page, select: studentLessonSelect })
+            .then((lessons) =>
+              lessons.map((lesson) => this.withoutDraftReport(lesson)),
+            )
+        : this.prisma.lesson.findMany({ ...page, include: lessonInclude }),
       this.prisma.lesson.count({ where }),
     ]);
-    const data = scope?.hideInternalNotes
-      ? lessons.map((lesson) => this.withoutInternalNotes(lesson))
-      : lessons;
     return paginated(data, total, filters, '/api/lessons', {
       dateFrom: filters.dateFrom,
       dateTo: filters.dateTo,
@@ -294,20 +298,19 @@ export class LessonsService {
           status: LessonStatus.SCHEDULED,
           scheduledAt: { gte: now },
         },
-        include: lessonInclude,
+        select: studentLessonSelect,
         orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
       }),
       this.prisma.lesson.findFirst({
         where: { studentId, status: LessonStatus.COMPLETED },
-        include: lessonInclude,
+        select: studentLessonSelect,
         orderBy: [{ scheduledAt: 'desc' }, { id: 'desc' }],
       }),
     ]);
     return {
-      nextLesson: nextLesson ? this.withoutInternalNotes(nextLesson) : null,
-      latestCompletedLesson: latestCompletedLesson
-        ? this.withoutInternalNotes(latestCompletedLesson)
-        : null,
+      nextLesson: nextLesson && this.withoutDraftReport(nextLesson),
+      latestCompletedLesson:
+        latestCompletedLesson && this.withoutDraftReport(latestCompletedLesson),
     };
   }
 
@@ -316,13 +319,17 @@ export class LessonsService {
     scope?: {
       teacherUserId?: string;
       studentUserId?: string;
-      hideInternalNotes?: boolean;
     },
   ) {
-    const lesson = await this.prisma.lesson.findUnique({
-      where: { id },
-      include: lessonInclude,
-    });
+    const lesson = scope?.studentUserId
+      ? await this.prisma.lesson.findUnique({
+          where: { id },
+          select: studentLessonSelect,
+        })
+      : await this.prisma.lesson.findUnique({
+          where: { id },
+          include: lessonInclude,
+        });
     if (!lesson) throw new NotFoundException('Lesson not found');
 
     if (scope?.teacherUserId && lesson.teacherId !== scope.teacherUserId) {
@@ -332,19 +339,16 @@ export class LessonsService {
       throw new ForbiddenException('You do not have access to this lesson');
     }
 
-    return scope?.hideInternalNotes
-      ? this.withoutInternalNotes(lesson)
-      : lesson;
+    return scope?.studentUserId ? this.withoutDraftReport(lesson) : lesson;
   }
 
-  private withoutInternalNotes<
-    T extends { report: { extraNotes: string | null } | null },
+  // Prisma не умеет фильтровать связь «к одному» внутри select
+  private withoutDraftReport<
+    T extends { report: { status: LessonReportStatus } | null },
   >(lesson: T): T {
-    if (!lesson.report) return lesson;
-    return {
-      ...lesson,
-      report: { ...lesson.report, extraNotes: null },
-    };
+    return lesson.report?.status === LessonReportStatus.DRAFT
+      ? { ...lesson, report: null }
+      : lesson;
   }
 
   async complete(id: string) {

@@ -940,6 +940,7 @@ paths:
     get:
       tags: [Reports]
       summary: Get lesson report
+      description: STUDENT gets 404 while the report is a DRAFT.
       parameters:
         - $ref: '#/components/parameters/LessonId'
       responses:
@@ -994,6 +995,7 @@ paths:
     get:
       tags: [Materials]
       summary: List lesson materials
+      description: Files attached to a DRAFT report are hidden from STUDENT.
       parameters:
         - $ref: '#/components/parameters/LessonId'
       responses:
@@ -1054,6 +1056,7 @@ paths:
     get:
       tags: [Materials]
       summary: Download an uploaded lesson material
+      description: STUDENT gets 404 for files attached to a DRAFT report.
       parameters:
         - $ref: '#/components/parameters/LessonId'
         - $ref: '#/components/parameters/Id'
@@ -2372,6 +2375,7 @@ components:
 
     Lesson:
       type: object
+      description: For STUDENT, teacher.user and student.user contain only id, firstName, lastName and avatarUrl; a DRAFT report is null and its files are absent from materials.
       properties:
         id:
           type: string
@@ -2399,11 +2403,11 @@ components:
         price:
           type: string
           nullable: true
-          description: Decimal
+          description: Decimal. Omitted for STUDENT.
         teacherRate:
           type: string
           nullable: true
-          description: Decimal
+          description: Decimal. Omitted for STUDENT.
         completedAt:
           type: string
           format: date-time
@@ -2625,12 +2629,14 @@ components:
         extraNotes:
           type: string
           nullable: true
+          description: Omitted for STUDENT.
         bonusApplied:
           type: boolean
+          description: Omitted for STUDENT.
         bonusAmount:
           type: string
           nullable: true
-          description: Decimal
+          description: Decimal. Omitted for STUDENT.
         sentToTelegram:
           type: boolean
         status:

@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import {
+  LessonReportStatus,
   LessonStatus,
   Prisma,
   TransactionType,
@@ -8,6 +9,7 @@ import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { TelegramNotifier } from '../../common/telegram/telegram.notifier';
 import { LessonsService } from './lessons.service';
+import { studentLessonSelect } from './student-select';
 
 const scheduledLesson = {
   id: 'l1',
@@ -52,7 +54,12 @@ describe('LessonsService', () => {
   };
   let prisma: {
     $transaction: jest.Mock;
-    lesson: { findFirst: jest.Mock };
+    lesson: {
+      findFirst: jest.Mock;
+      findUnique: jest.Mock;
+      findMany: jest.Mock;
+      count: jest.Mock;
+    };
   };
   let audit: { record: jest.Mock };
   let notifier: {
@@ -94,7 +101,12 @@ describe('LessonsService', () => {
       $transaction: jest.fn((callback: (db: typeof tx) => unknown) =>
         callback(tx),
       ),
-      lesson: { findFirst: jest.fn() },
+      lesson: {
+        findFirst: jest.fn(),
+        findUnique: jest.fn().mockResolvedValue(scheduledLesson),
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
+      },
     };
     audit = { record: jest.fn().mockResolvedValue(undefined) };
     notifier = {
@@ -289,17 +301,13 @@ describe('LessonsService', () => {
     });
   });
 
-  it('returns the student’s next and latest completed lessons without internal notes', async () => {
-    const nextLesson = {
-      ...scheduledLesson,
-      report: { extraNotes: 'staff only' },
-    };
+  it('returns the student’s next and latest completed lessons with student-visible fields only', async () => {
+    const nextLesson = scheduledLesson;
     const latestCompletedLesson = {
       ...scheduledLesson,
       id: 'old-lesson',
       status: LessonStatus.COMPLETED,
       scheduledAt: new Date('2020-01-01T10:00:00.000Z'),
-      report: { extraNotes: 'staff only' },
     };
     prisma.lesson.findFirst
       .mockResolvedValueOnce(nextLesson)
@@ -309,8 +317,6 @@ describe('LessonsService', () => {
 
     expect(result.nextLesson?.id).toBe('l1');
     expect(result.latestCompletedLesson?.id).toBe('old-lesson');
-    expect(result.nextLesson?.report?.extraNotes).toBeNull();
-    expect(result.latestCompletedLesson?.report?.extraNotes).toBeNull();
     expect(prisma.lesson.findFirst).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
@@ -319,6 +325,7 @@ describe('LessonsService', () => {
           status: LessonStatus.SCHEDULED,
           scheduledAt: { gte: expect.any(Date) as unknown as Date },
         },
+        select: studentLessonSelect,
       }),
     );
     expect(prisma.lesson.findFirst).toHaveBeenNthCalledWith(
@@ -328,9 +335,98 @@ describe('LessonsService', () => {
           studentId: 'student-1',
           status: LessonStatus.COMPLETED,
         },
+        select: studentLessonSelect,
         orderBy: [{ scheduledAt: 'desc' }, { id: 'desc' }],
       }),
     );
+  });
+
+  describe('response fields by scope', () => {
+    const filters = {
+      dateFrom: '2026-10-01',
+      dateTo: '2026-10-02',
+      page: 1,
+      limit: 20,
+    };
+
+    it('reads only student-visible fields for a student', async () => {
+      const scope = { studentUserId: 's1' };
+
+      await service.findAll(filters, scope);
+      await service.findById('l1', scope);
+
+      for (const query of [prisma.lesson.findMany, prisma.lesson.findUnique]) {
+        const args = firstCallArg<object>(query);
+        expect(args).toHaveProperty('select', studentLessonSelect);
+        expect(args).not.toHaveProperty('include');
+      }
+    });
+
+    it.each([
+      ['staff', undefined],
+      ['a teacher', { teacherUserId: 't1' }],
+    ])('reads full lessons for %s', async (_, scope) => {
+      await service.findAll(filters, scope);
+      await service.findById('l1', scope);
+
+      for (const query of [prisma.lesson.findMany, prisma.lesson.findUnique]) {
+        const args = firstCallArg<object>(query);
+        expect(args).toMatchObject({
+          include: {
+            teacher: { include: { user: { omit: { password: true } } } },
+            report: true,
+          },
+        });
+        expect(args).not.toHaveProperty('select');
+      }
+    });
+  });
+
+  describe('draft reports', () => {
+    const withReport = (status: LessonReportStatus) => ({
+      ...scheduledLesson,
+      report: { topic: 'Циклы', status },
+    });
+    const student = { studentUserId: 's1' };
+    const filters = {
+      dateFrom: '2026-10-01',
+      dateTo: '2026-10-02',
+      page: 1,
+      limit: 20,
+    };
+
+    it('hides a draft from a student in every lesson response', async () => {
+      const draft = withReport(LessonReportStatus.DRAFT);
+      prisma.lesson.findMany.mockResolvedValue([draft]);
+      prisma.lesson.findUnique.mockResolvedValue(draft);
+      prisma.lesson.findFirst.mockResolvedValue(draft);
+
+      const list = await service.findAll(filters, student);
+      const card = await service.findById('l1', student);
+      const home = await service.findStudentHome('s1');
+
+      expect(list.data[0].report).toBeNull();
+      expect(card.report).toBeNull();
+      expect(home.nextLesson?.report).toBeNull();
+      expect(home.latestCompletedLesson?.report).toBeNull();
+    });
+
+    it('shows a submitted report to a student', async () => {
+      const submitted = withReport(LessonReportStatus.SUBMITTED);
+      prisma.lesson.findUnique.mockResolvedValue(submitted);
+
+      await expect(service.findById('l1', student)).resolves.toEqual(submitted);
+    });
+
+    it.each([
+      ['staff', undefined],
+      ['a teacher', { teacherUserId: 't1' }],
+    ])('shows a draft to %s', async (_, scope) => {
+      const draft = withReport(LessonReportStatus.DRAFT);
+      prisma.lesson.findUnique.mockResolvedValue(draft);
+
+      await expect(service.findById('l1', scope)).resolves.toEqual(draft);
+    });
   });
 
   it('returns null home lessons when the student has no matching records', async () => {

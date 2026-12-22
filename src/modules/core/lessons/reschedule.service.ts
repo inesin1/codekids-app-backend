@@ -21,6 +21,7 @@ import { UsersService } from '../users/users.service';
 import { LessonsService } from './lessons.service';
 import { CreateRescheduleRequestDto } from './dto/create-reschedule-request.dto';
 import { paginated, paginationArgs } from '../../common/pagination';
+import { studentRescheduleRequestSelect } from './student-select';
 
 type Actor = { id: string; roles: Role[] };
 
@@ -108,18 +109,22 @@ export class RescheduleService implements OnModuleInit {
         );
       }
 
-      const request = await tx.rescheduleRequest.create({
-        data: {
-          lessonId,
-          createdById: user.id,
-          type: dto.type,
-          reason: dto.reason,
-          proposedDate: dto.proposedDate
-            ? new Date(dto.proposedDate)
-            : undefined,
-        },
-        include: { lesson: true, createdBy: { omit: { password: true } } },
-      });
+      const data = {
+        lessonId,
+        createdById: user.id,
+        type: dto.type,
+        reason: dto.reason,
+        proposedDate: dto.proposedDate ? new Date(dto.proposedDate) : undefined,
+      };
+      const request = this.actsAsStudent(user, lesson.teacherId)
+        ? await tx.rescheduleRequest.create({
+            data,
+            select: studentRescheduleRequestSelect,
+          })
+        : await tx.rescheduleRequest.create({
+            data,
+            include: { lesson: true, createdBy: { omit: { password: true } } },
+          });
       await this.audit.record(
         {
           action: 'reschedule_request.created',
@@ -152,9 +157,7 @@ export class RescheduleService implements OnModuleInit {
     },
     actor: Actor,
   ) {
-    const isStaff =
-      actor.roles.includes(Role.ADMIN) || actor.roles.includes(Role.MANAGER);
-    const lessonScope = isStaff
+    const lessonScope = this.isStaff(actor)
       ? undefined
       : actor.roles.includes(Role.TEACHER)
         ? { teacherId: actor.id }
@@ -172,13 +175,18 @@ export class RescheduleService implements OnModuleInit {
       createdBy: { omit: { password: true } },
       resolvedBy: { omit: { password: true } },
     };
+    const page = {
+      where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...paginationArgs(filters),
+    } satisfies Prisma.RescheduleRequestFindManyArgs;
     return Promise.all([
-      this.prisma.rescheduleRequest.findMany({
-        where,
-        include,
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        ...paginationArgs(filters),
-      }),
+      lessonScope && 'studentId' in lessonScope
+        ? this.prisma.rescheduleRequest.findMany({
+            ...page,
+            select: studentRescheduleRequestSelect,
+          })
+        : this.prisma.rescheduleRequest.findMany({ ...page, include }),
       this.prisma.rescheduleRequest.count({ where }),
     ]).then(([data, total]) =>
       paginated(data, total, filters, '/api/reschedule-requests', {
@@ -253,10 +261,11 @@ export class RescheduleService implements OnModuleInit {
         tx,
       );
       await this.notifier.rescheduleRequestChanged(requestId, tx);
-      return tx.rescheduleRequest.findUniqueOrThrow({
-        where: { id: requestId },
-        include: { lesson: true },
-      });
+      return this.findResolved(
+        tx,
+        requestId,
+        this.actsAsStudent(actor, request.lesson.teacherId),
+      );
     });
   }
 
@@ -281,11 +290,40 @@ export class RescheduleService implements OnModuleInit {
         tx,
       );
       await this.notifier.rescheduleRequestChanged(requestId, tx);
-      return tx.rescheduleRequest.findUniqueOrThrow({
-        where: { id: requestId },
-        include: { lesson: true },
-      });
+      return this.findResolved(
+        tx,
+        requestId,
+        this.actsAsStudent(actor, request.lesson.teacherId),
+      );
     });
+  }
+
+  private findResolved(
+    tx: Prisma.TransactionClient,
+    id: string,
+    forStudent: boolean,
+  ) {
+    return forStudent
+      ? tx.rescheduleRequest.findUniqueOrThrow({
+          where: { id },
+          select: studentRescheduleRequestSelect,
+        })
+      : tx.rescheduleRequest.findUniqueOrThrow({
+          where: { id },
+          include: { lesson: true },
+        });
+  }
+
+  private isStaff(actor: Actor) {
+    return (
+      actor.roles.includes(Role.ADMIN) || actor.roles.includes(Role.MANAGER)
+    );
+  }
+
+  // Доступ к заявке уже проверен: не сотрудник и не преподаватель урока — его ученик.
+  // По одной роли решать нельзя: преподаватель может быть учеником на чужом уроке
+  private actsAsStudent(actor: Actor, lessonTeacherId: string) {
+    return !this.isStaff(actor) && actor.id !== lessonTeacherId;
   }
 
   private async findForResolve(id: string, actor: Actor) {
@@ -313,12 +351,7 @@ export class RescheduleService implements OnModuleInit {
     },
     actor: Actor,
   ) {
-    if (
-      actor.roles.includes(Role.ADMIN) ||
-      actor.roles.includes(Role.MANAGER)
-    ) {
-      return;
-    }
+    if (this.isStaff(actor)) return;
     const { teacherId, student } = request.lesson;
     const otherSide =
       request.createdById === teacherId ? student.userId : teacherId;

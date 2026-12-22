@@ -22,8 +22,8 @@ describe('ReportsController.findByLessonId', () => {
     [[Role.TEACHER, Role.STUDENT], false],
     [[Role.MANAGER, Role.STUDENT], false],
   ])(
-    'hides internal notes according to effective access %s',
-    async (roles, hide) => {
+    'limits report fields according to effective access %s',
+    async (roles, forStudent) => {
       const user = { id: 'u1', roles: roles as Role[] };
 
       await controller.findByLessonId(
@@ -32,7 +32,10 @@ describe('ReportsController.findByLessonId', () => {
       );
 
       expect(lessons.assertUserCanView).toHaveBeenCalledWith('lesson-1', user);
-      expect(reports.findByLessonId).toHaveBeenCalledWith('lesson-1', hide);
+      expect(reports.findByLessonId).toHaveBeenCalledWith(
+        'lesson-1',
+        forStudent,
+      );
     },
   );
 });

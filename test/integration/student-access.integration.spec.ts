@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import {
+  LessonReportStatus,
   LessonStatus,
   RescheduleRequestType,
   Role,
@@ -167,6 +168,7 @@ describe('student-owned portal resources with PostgreSQL', () => {
           covered: 'First covered',
           results: 'First result',
           extraNotes: 'first internal note',
+          status: LessonReportStatus.SUBMITTED,
         },
         {
           lessonId: secondLessonId,
@@ -174,6 +176,7 @@ describe('student-owned portal resources with PostgreSQL', () => {
           covered: 'Second covered',
           results: 'Second result',
           extraNotes: 'second internal note',
+          status: LessonReportStatus.SUBMITTED,
         },
       ],
     });
@@ -313,7 +316,9 @@ describe('student-owned portal resources with PostgreSQL', () => {
       savedEnrollment.meetingUrl,
     );
     expect(firstHome.latestCompletedLesson?.id).toBe(firstLessonId);
-    expect(firstHome.latestCompletedLesson?.report?.extraNotes).toBeNull();
+    expect(firstHome.latestCompletedLesson?.report).not.toHaveProperty(
+      'extraNotes',
+    );
     const secondHome = await lessonsController.studentHome(
       request(secondActor),
     );
@@ -328,15 +333,16 @@ describe('student-owned portal resources with PostgreSQL', () => {
       limit: 20,
     });
     expect(firstLessons.data.map(({ id }) => id)).toEqual([firstLessonId]);
-    expect(firstLessons.data[0].report?.extraNotes).toBeNull();
-    expect((await lessons.findById(firstLessonId)).report?.extraNotes).toBe(
+    expect(firstLessons.data[0].report).not.toHaveProperty('extraNotes');
+    expect((await lessons.findById(firstLessonId)).report).toHaveProperty(
+      'extraNotes',
       'first internal note',
     );
     const firstLessonCard = await lessonsController.findById(
       request(firstActor),
       firstLessonId,
     );
-    expect(firstLessonCard.report?.extraNotes).toBeNull();
+    expect(firstLessonCard.report).not.toHaveProperty('extraNotes');
     await expect(
       lessonsController.findById(request(firstActor), secondLessonId),
     ).rejects.toMatchObject({ status: 403 });
@@ -345,7 +351,7 @@ describe('student-owned portal resources with PostgreSQL', () => {
       request(firstActor),
       firstLessonId,
     );
-    expect(visibleReport.extraNotes).toBeNull();
+    expect(visibleReport).not.toHaveProperty('extraNotes');
     await expect(
       reportsController.findByLessonId(request(firstActor), secondLessonId),
     ).rejects.toMatchObject({ status: 403 });

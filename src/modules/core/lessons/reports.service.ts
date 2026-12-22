@@ -15,6 +15,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { TelegramNotifier } from '../../common/telegram/telegram.notifier';
 import { CreateReportDto } from './dto/create-report.dto';
 import { UpdateReportDto } from './dto/update-report.dto';
+import { studentReportSelect } from './student-select';
 
 @Injectable()
 export class ReportsService {
@@ -85,12 +86,15 @@ export class ReportsService {
   }
 
   /** Находит отчет по идентификатору занятия. */
-  async findByLessonId(lessonId: string, hideInternalNotes = false) {
-    const report = await this.prisma.lessonReport.findUnique({
-      where: { lessonId },
-    });
+  async findByLessonId(lessonId: string, forStudent = false) {
+    const report = forStudent
+      ? await this.prisma.lessonReport.findUnique({
+          where: { lessonId, status: LessonReportStatus.SUBMITTED },
+          select: studentReportSelect,
+        })
+      : await this.prisma.lessonReport.findUnique({ where: { lessonId } });
     if (!report) throw new NotFoundException('Report not found');
-    return hideInternalNotes ? { ...report, extraNotes: null } : report;
+    return report;
   }
 
   /** Обновляет отчет, если бонусное окно еще не закрыто. */

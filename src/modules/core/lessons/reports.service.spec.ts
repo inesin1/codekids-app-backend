@@ -9,6 +9,7 @@ import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { TelegramNotifier } from '../../common/telegram/telegram.notifier';
 import { ReportsService } from './reports.service';
+import { studentReportSelect } from './student-select';
 
 type TxMock = {
   $queryRaw: jest.Mock;
@@ -24,7 +25,10 @@ type TxMock = {
 describe('ReportsService', () => {
   let service: ReportsService;
   let tx: TxMock;
-  let prisma: { $transaction: jest.Mock };
+  let prisma: {
+    $transaction: jest.Mock;
+    lessonReport: { findUnique: jest.Mock };
+  };
   let audit: { record: jest.Mock };
   let notifier: { queueReport: jest.Mock };
 
@@ -48,6 +52,7 @@ describe('ReportsService', () => {
       $transaction: jest.fn(
         (callback: (transaction: TxMock) => Promise<unknown>) => callback(tx),
       ),
+      lessonReport: { findUnique: jest.fn().mockResolvedValue({ id: 'r1' }) },
     };
     audit = { record: jest.fn().mockResolvedValue(undefined) };
     notifier = { queueReport: jest.fn().mockResolvedValue(undefined) };
@@ -68,6 +73,23 @@ describe('ReportsService', () => {
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it('reads only student-visible fields of a submitted report for a student', async () => {
+    await service.findByLessonId('l1', true);
+
+    expect(prisma.lessonReport.findUnique).toHaveBeenCalledWith({
+      where: { lessonId: 'l1', status: LessonReportStatus.SUBMITTED },
+      select: studentReportSelect,
+    });
+  });
+
+  it('reads the full report for staff and teachers', async () => {
+    await service.findByLessonId('l1');
+
+    expect(prisma.lessonReport.findUnique).toHaveBeenCalledWith({
+      where: { lessonId: 'l1' },
+    });
   });
 
   it('creates a draft and its mandatory audit in one transaction', async () => {

@@ -6,6 +6,7 @@ import {
 import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { TelegramNotifier } from '../../common/telegram/telegram.notifier';
+import { studentMaterialWhere } from './student-select';
 
 const materialSelect = {
   id: true,
@@ -70,17 +71,17 @@ export class MaterialsService {
     });
   }
 
-  findByLessonId(lessonId: string) {
+  findByLessonId(lessonId: string, forStudent: boolean) {
     return this.prisma.material.findMany({
-      where: { lessonId },
+      where: { lessonId, ...(forStudent && studentMaterialWhere) },
       select: materialSelect,
       orderBy: { uploadedAt: 'desc' },
     });
   }
 
-  async findFile(id: string, lessonId: string) {
+  async findFile(id: string, lessonId: string, forStudent: boolean) {
     const material = await this.prisma.material.findFirst({
-      where: { id, lessonId },
+      where: { id, lessonId, ...(forStudent && studentMaterialWhere) },
       select: {
         title: true,
         fileType: true,
