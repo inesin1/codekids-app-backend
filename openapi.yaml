@@ -822,6 +822,52 @@ paths:
         '400':
           description: Lesson is not in SCHEDULED status
 
+  /lessons/{id}/join:
+    post:
+      tags: [Lessons]
+      summary: Join the video lesson
+      description: |
+        Roles: ADMIN, MANAGER, TEACHER and STUDENT (own lessons only).
+        Open from 15 minutes before the lesson until 15 minutes after its end.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Private room and a personal token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url, token, homework]
+                properties:
+                  url:
+                    type: string
+                    format: uri
+                  token:
+                    type: string
+                  homework:
+                    type: string
+                    nullable: true
+                    description: Homework from the submitted report of the last completed lesson of this enrollment.
+        '403':
+          description: No access to the lesson
+        '409':
+          description: The lesson cannot be joined now
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  code:
+                    type: string
+                    enum: [NOT_CODEKIDS, CANCELED, TOO_EARLY, ENDED]
+        '502':
+          description: Daily is unavailable
+        '503':
+          description: Video lessons are not configured
+
   /lessons/{id}/cancel:
     post:
       tags: [Lessons]

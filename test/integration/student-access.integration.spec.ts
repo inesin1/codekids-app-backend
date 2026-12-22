@@ -201,7 +201,11 @@ describe('student-owned portal resources with PostgreSQL', () => {
       audit as unknown as AuditService,
       notifier as unknown as TelegramNotifier,
     );
-    lessonsController = new LessonsController(lessons, {} as never);
+    lessonsController = new LessonsController(
+      lessons,
+      {} as never,
+      {} as never,
+    );
     const materials = new MaterialsService(
       prisma,
       audit as unknown as AuditService,

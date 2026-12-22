@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
+import { DailyModule } from '../../common/daily/daily.module';
 import { TelegramModule } from '../../common/telegram/telegram.module';
+import { ClassroomService } from './classroom.service';
 import { LessonsController } from './lessons.controller';
 import { LessonsService } from './lessons.service';
 import { LessonGenerationService } from './lesson-generation.service';
@@ -13,7 +15,7 @@ import { MaterialsController } from './materials.controller';
 import { MaterialsService } from './materials.service';
 
 @Module({
-  imports: [TelegramModule],
+  imports: [DailyModule, TelegramModule],
   controllers: [
     LessonsController,
     ScheduleTemplatesController,
@@ -22,6 +24,7 @@ import { MaterialsService } from './materials.service';
     MaterialsController,
   ],
   providers: [
+    ClassroomService,
     LessonsService,
     LessonGenerationService,
     ScheduleTemplatesService,
