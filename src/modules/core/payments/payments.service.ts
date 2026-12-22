@@ -36,39 +36,15 @@ export class PaymentsService {
 
     const description = dto.description?.trim() || null;
     return this.prisma.$transaction(async (tx) => {
-      const locked = await tx.$queryRaw<Array<{ userId: string }>>(
-        Prisma.sql`SELECT "userId" FROM "student_profiles" WHERE "userId" = ${studentId} FOR UPDATE`,
+      const balanceAfter = await this.addToBalance(
+        tx,
+        studentId,
+        amount,
+        TransactionType.MANUAL_TOPUP,
+        description,
       );
-      if (!locked.length) throw new NotFoundException('Student not found');
-
-      const student = await tx.studentProfile.findUniqueOrThrow({
-        where: { userId: studentId },
-        select: { balance: true },
-      });
-      const balanceBefore = student.balance;
-      const balanceAfter = balanceBefore.add(amount);
-      if (balanceAfter.greaterThan('9999999999.99')) {
-        throw new BadRequestException(
-          'resulting balance exceeds the supported range',
-        );
-      }
-
       const payment = await tx.payment.create({
         data: { studentId, amount, description },
-      });
-      await tx.studentProfile.update({
-        where: { userId: studentId },
-        data: { balance: balanceAfter },
-      });
-      await tx.transaction.create({
-        data: {
-          studentId,
-          type: TransactionType.MANUAL_TOPUP,
-          amount,
-          balanceBefore,
-          balanceAfter,
-          description,
-        },
       });
       await this.audit.record(
         {
@@ -86,5 +62,62 @@ export class PaymentsService {
 
       return payment;
     });
+  }
+
+  /** Зачисляет бонус на рублёвый баланс: это не оплата, записи Payment нет. */
+  async creditBonus(
+    tx: Prisma.TransactionClient,
+    studentId: string,
+    amount: Prisma.Decimal,
+    description: string,
+  ) {
+    await this.addToBalance(
+      tx,
+      studentId,
+      amount,
+      TransactionType.ADJUSTMENT,
+      description,
+    );
+  }
+
+  private async addToBalance(
+    tx: Prisma.TransactionClient,
+    studentId: string,
+    amount: Prisma.Decimal,
+    type: TransactionType,
+    description: string | null,
+  ) {
+    const locked = await tx.$queryRaw<Array<{ userId: string }>>(
+      Prisma.sql`SELECT "userId" FROM "student_profiles" WHERE "userId" = ${studentId} FOR UPDATE`,
+    );
+    if (!locked.length) throw new NotFoundException('Student not found');
+
+    const student = await tx.studentProfile.findUniqueOrThrow({
+      where: { userId: studentId },
+      select: { balance: true },
+    });
+    const balanceBefore = student.balance;
+    const balanceAfter = balanceBefore.add(amount);
+    if (balanceAfter.greaterThan('9999999999.99')) {
+      throw new BadRequestException(
+        'resulting balance exceeds the supported range',
+      );
+    }
+
+    await tx.studentProfile.update({
+      where: { userId: studentId },
+      data: { balance: balanceAfter },
+    });
+    await tx.transaction.create({
+      data: {
+        studentId,
+        type,
+        amount,
+        balanceBefore,
+        balanceAfter,
+        description,
+      },
+    });
+    return balanceAfter;
   }
 }

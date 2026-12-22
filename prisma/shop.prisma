@@ -1,0 +1,93 @@
+enum CoinEntryType {
+  LESSON_WORK
+  HOMEWORK
+  ADJUSTMENT
+  ORDER
+  REFUND
+}
+
+// Журнал коинов: записи не правятся и не удаляются
+model CoinEntry {
+  id           String         @id @default(cuid())
+  studentId    String
+  student      StudentProfile @relation(fields: [studentId], references: [userId])
+  type         CoinEntryType
+  amount       Int // + начисление, − списание
+  balanceAfter Int
+  comment      String?
+  lessonId     String?
+  lesson       Lesson?        @relation(fields: [lessonId], references: [id])
+  orderId      String?
+  order        ShopOrder?     @relation(fields: [orderId], references: [id])
+  createdAt    DateTime       @default(now())
+
+  @@unique([lessonId, type])
+  @@unique([orderId, type])
+  @@index([studentId, createdAt])
+  @@map("coin_entries")
+}
+
+enum ShopCountry {
+  RU
+  BY
+  KZ
+}
+
+enum ShopProductType {
+  GENERAL
+  FREE_LESSON // при выдаче пополняет рублёвый баланс на цену урока
+}
+
+model ShopProduct {
+  id           String          @id @default(cuid())
+  type         ShopProductType @default(GENERAL)
+  name         String
+  description  String?
+  price        Int? // null = цена не задана, заказать нельзя
+  countries    ShopCountry[]   @default([]) // пусто = доставка не нужна
+  isComingSoon Boolean         @default(false)
+  isActive     Boolean         @default(true)
+  imageUrl     String?
+  image        ShopProductImage?
+  orders       ShopOrder[]
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@map("shop_products")
+}
+
+model ShopProductImage {
+  productId String      @id
+  product   ShopProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+  mimeType  String
+  data      Bytes
+  updatedAt DateTime    @updatedAt
+
+  @@map("shop_product_images")
+}
+
+enum ShopOrderStatus {
+  NEW
+  CONFIRMED
+  FULFILLED
+  CANCELED
+}
+
+model ShopOrder {
+  id          String          @id @default(cuid())
+  studentId   String
+  student     StudentProfile  @relation(fields: [studentId], references: [userId])
+  productId   String
+  product     ShopProduct     @relation(fields: [productId], references: [id])
+  productName String // название и цена на момент заказа
+  price       Int
+  country     ShopCountry?
+  status      ShopOrderStatus @default(NEW)
+  coinEntries CoinEntry[]
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([studentId])
+  @@index([status, createdAt])
+  @@map("shop_orders")
+}

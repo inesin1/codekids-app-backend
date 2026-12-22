@@ -93,6 +93,7 @@ model StudentProfile {
 
   parentName     String?
   balance        Decimal @default(0) @db.Decimal(12, 2)
+  coinBalance    Int     @default(0)
 
   lessonPlatform LessonPlatform?
   meetingUrl     String? // личная ссылка: действует, если своей нет у урока и курса
@@ -103,6 +104,8 @@ model StudentProfile {
   payments          Payment[]
   transactions      Transaction[]
   telegramGroup     TelegramGroup?
+  coinEntries       CoinEntry[]
+  shopOrders        ShopOrder[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

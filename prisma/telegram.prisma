@@ -34,6 +34,7 @@ enum NotificationType {
   BIRTHDAY_REMINDER_WEEK // за неделю до дня рождения
   BIRTHDAY_REMINDER_DAY // за сутки до дня рождения
   BIRTHDAY_REMINDER_TODAY // в день рождения
+  SHOP_ORDER
 }
 
 enum TelegramRecipientKind {

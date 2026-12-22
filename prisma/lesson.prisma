@@ -131,6 +131,7 @@ model Lesson {
   materials          Material[]
   rescheduleRequests RescheduleRequest[]
   transaction        Transaction?
+  coinEntries        CoinEntry[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

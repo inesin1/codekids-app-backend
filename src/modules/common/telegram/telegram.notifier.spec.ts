@@ -316,3 +316,101 @@ describe('TelegramNotifier transactional events', () => {
     ]);
   });
 });
+
+describe('TelegramNotifier.shopOrderChanged', () => {
+  const order = {
+    productName: 'Кружка CodeKids',
+    price: 50,
+    country: 'KZ' as string | null,
+    status: 'NEW',
+    student: { user: { firstName: 'Иван', lastName: '<Петров>' } },
+  };
+  const tx = {
+    shopOrder: { findUniqueOrThrow: jest.fn() },
+    user: { findMany: jest.fn() },
+  };
+  const enqueue = jest.fn<
+    Promise<void>,
+    [event: TelegramOutboxEvent, db?: unknown]
+  >();
+  const run = async (appUrl?: string) => {
+    const notifier = new TelegramNotifier(
+      {} as PrismaService,
+      { enqueue } as unknown as TelegramService,
+      { get: () => appUrl } as unknown as ConfigService,
+    );
+    await notifier.shopOrderChanged(
+      'order-1',
+      tx as unknown as Prisma.TransactionClient,
+    );
+  };
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    tx.shopOrder.findUniqueOrThrow.mockResolvedValue(order);
+    tx.user.findMany.mockResolvedValue([{ id: 'staff-1' }, { id: 'staff-2' }]);
+  });
+
+  it('notifies connected staff in a stable order', async () => {
+    await run('https://app.example');
+
+    expect(tx.user.findMany).toHaveBeenCalledWith({
+      where: {
+        isActive: true,
+        telegramChatId: { not: null },
+        staffRoles: { hasSome: ['ADMIN', 'MANAGER'] },
+      },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    });
+    expect(enqueue.mock.calls.map(([event]) => event.recipient)).toEqual([
+      { kind: TelegramRecipientKind.USER, id: 'staff-1' },
+      { kind: TelegramRecipientKind.USER, id: 'staff-2' },
+    ]);
+    expect(enqueue).toHaveBeenNthCalledWith(
+      1,
+      {
+        recipient: { kind: TelegramRecipientKind.USER, id: 'staff-1' },
+        type: NotificationType.SHOP_ORDER,
+        entityId: 'order-1',
+        occurrenceKey: 'order',
+        text: [
+          '🛍 <b>Заказ в магазине</b>',
+          '👤 Иван &lt;Петров&gt;',
+          '🎁 Кружка CodeKids · 50 коинов',
+          '🌍 Казахстан',
+          '',
+          '⏳ Новый: свяжись с учеником или родителями',
+          '<a href="https://app.example/shop/orders">Открыть заказы</a>',
+        ].join('\n'),
+      },
+      tx,
+    );
+  });
+
+  it.each([
+    ['CONFIRMED', '☎️ Подтверждён'],
+    ['FULFILLED', '✅ Выдан'],
+    ['CANCELED', '🚫 Отменён, коины вернулись'],
+  ])('edits the same message on %s', async (status, line) => {
+    tx.shopOrder.findUniqueOrThrow.mockResolvedValue({
+      ...order,
+      country: null,
+      status,
+    });
+
+    await run();
+
+    const [event] = enqueue.mock.calls[0];
+    expect(event.occurrenceKey).toBe('order');
+    expect(event.text).toBe(
+      [
+        '🛍 <b>Заказ в магазине</b>',
+        '👤 Иван &lt;Петров&gt;',
+        '🎁 Кружка CodeKids · 50 коинов',
+        '',
+        line,
+      ].join('\n'),
+    );
+  });
+});
