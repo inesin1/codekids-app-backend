@@ -298,7 +298,7 @@ export class UsersService {
                 where: { isActive: true },
                 select: { course: { select: { name: true } } },
               },
-              ...(!hideBalance && { balance: true }),
+              ...(!hideBalance && { balance: true, coinBalance: true }),
             },
           },
         },

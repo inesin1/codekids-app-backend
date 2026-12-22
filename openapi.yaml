@@ -16,6 +16,7 @@ tags:
   - name: Courses
   - name: Enrollments
   - name: Lessons
+  - name: Coins
   - name: Schedule Templates
   - name: Reports
   - name: Materials
@@ -1308,6 +1309,117 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedPayoutList'
 
+  /lessons/{lessonId}/coins:
+    post:
+      tags: [Coins]
+      summary: Award coins for a completed lesson
+      description: 'Roles: TEACHER of this lesson. Each part (work, homework) can be awarded once.'
+      parameters:
+        - $ref: '#/components/parameters/LessonId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AwardCoinsDto'
+      responses:
+        '201':
+          description: All coin awards of the lesson
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/LessonCoins' }
+        '400':
+          description: Invalid amounts or lesson is not completed
+        '403':
+          description: Not the teacher of this lesson
+        '404':
+          description: Lesson not found
+        '409':
+          description: This part is already awarded
+    get:
+      tags: [Coins]
+      summary: List coin awards of a lesson
+      description: 'Roles: ADMIN, MANAGER, TEACHER of this lesson'
+      parameters:
+        - $ref: '#/components/parameters/LessonId'
+      responses:
+        '200':
+          description: Coin awards of the lesson
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/LessonCoins' }
+        '403':
+          description: Access denied
+        '404':
+          description: Lesson not found
+
+  /coins:
+    get:
+      tags: [Coins]
+      summary: Own coin balance and history
+      description: 'Roles: STUDENT'
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Balance and entries ordered newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoinHistory'
+
+  /users/{studentId}/coins:
+    get:
+      tags: [Coins]
+      summary: Student coin balance and history
+      description: 'Roles: ADMIN, MANAGER'
+      parameters:
+        - $ref: '#/components/parameters/StudentId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Balance and entries ordered newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoinHistory'
+        '404':
+          description: Student not found
+    post:
+      tags: [Coins]
+      summary: Adjust a student coin balance
+      description: 'Roles: ADMIN, MANAGER'
+      parameters:
+        - $ref: '#/components/parameters/StudentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjustCoinsDto'
+      responses:
+        '201':
+          description: New balance
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [balance]
+                properties:
+                  balance: { type: integer }
+        '400':
+          description: Invalid amount or comment
+        '404':
+          description: Student not found
+        '409':
+          description: Not enough coins
+
   /audit-logs:
     get:
       tags: [Audit]
@@ -2255,6 +2367,10 @@ components:
         balance:
           type: string
           description: Decimal(12,2) student balance; may be negative. Omitted from teacher student lists.
+        coinBalance:
+          type: integer
+          minimum: 0
+          description: Coin balance. Omitted from teacher student lists.
         age:
           type: integer
           nullable: true
@@ -2963,6 +3079,73 @@ components:
           pattern: '^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$'
           description: Positive amount, with at most two decimal places.
         description: { type: string, maxLength: 500 }
+
+    CoinEntryType:
+      type: string
+      enum: [LESSON_WORK, HOMEWORK, ADJUSTMENT, ORDER, REFUND]
+
+    AwardCoinsDto:
+      type: object
+      description: At least one of work or homework is required.
+      properties:
+        work: { type: integer, minimum: 1, maximum: 10 }
+        homework: { type: integer, minimum: 1, maximum: 10 }
+        comment: { type: string, maxLength: 300 }
+
+    AdjustCoinsDto:
+      type: object
+      required: [amount, comment]
+      properties:
+        amount:
+          type: integer
+          minimum: -10000
+          maximum: 10000
+          description: Non-zero; negative values debit coins.
+        comment: { type: string, minLength: 1, maxLength: 300 }
+
+    LessonCoins:
+      type: object
+      required: [type, amount, comment, createdAt]
+      properties:
+        type: { $ref: '#/components/schemas/CoinEntryType' }
+        amount: { type: integer }
+        comment: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+
+    CoinEntry:
+      type: object
+      required:
+        [id, type, amount, balanceAfter, comment, createdAt, lesson, order]
+      properties:
+        id: { type: string }
+        type: { $ref: '#/components/schemas/CoinEntryType' }
+        amount: { type: integer }
+        balanceAfter: { type: integer }
+        comment: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        lesson:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string }
+            scheduledAt: { type: string, format: date-time }
+        order:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string }
+            productName: { type: string }
+
+    CoinHistory:
+      allOf:
+        - $ref: '#/components/schemas/PaginationEnvelope'
+        - type: object
+          required: [balance, data]
+          properties:
+            balance: { type: integer }
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/CoinEntry' }
 
     # ── Shared ────────────────────────────────────────────────────────────────
     ProfileWithUser:

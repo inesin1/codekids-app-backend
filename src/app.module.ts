@@ -20,6 +20,7 @@ import { ThrottlingModule } from './modules/common/throttling/throttling.module'
 import { PostgresThrottlerStorage } from './modules/common/throttling/postgres-throttler.storage';
 import { TelegramModule } from './modules/common/telegram/telegram.module';
 import { AnalyticsModule } from './modules/core/analytics/analytics.module';
+import { CoinsModule } from './modules/core/coins/coins.module';
 
 const commonModules = [
   SentryModule.forRoot(),
@@ -60,6 +61,7 @@ const coreModules = [
   PaymentsModule,
   PayoutsModule,
   AnalyticsModule,
+  CoinsModule,
 ];
 
 @Module({

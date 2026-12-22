@@ -280,11 +280,13 @@ describe('UsersService student access', () => {
     ];
     const teacherProjection = teacherArgs.include.studentProfile.select;
     expect(teacherProjection).not.toHaveProperty('balance');
+    expect(teacherProjection).not.toHaveProperty('coinBalance');
     expect(teacherArgs.include.teacherProfile).toEqual({
       select: { userId: true },
     });
     const staffProjection = staffArgs.include.studentProfile.select;
     expect(staffProjection.balance).toBe(true);
+    expect(staffProjection.coinBalance).toBe(true);
   });
 
   it('returns bounded user pages with stable last-name ordering', async () => {
