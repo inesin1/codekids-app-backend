@@ -87,10 +87,12 @@ export class LessonsController {
   @Roles(Role.ADMIN, Role.MANAGER, Role.TEACHER)
   @Post(':id/complete')
   async complete(@Req() req: Express.Request, @Param('id') id: string) {
-    if (!this.isStaff(req.user!)) {
-      await this.lessonsService.assertTeacherOwns(id, req.user!.id);
-    }
-    return this.lessonsService.complete(id);
+    if (this.isStaff(req.user!)) return this.lessonsService.complete(id);
+
+    await this.lessonsService.assertTeacherOwns(id, req.user!.id);
+    return this.lessonsService.withoutExpiredPersonalLink(
+      await this.lessonsService.complete(id),
+    );
   }
 
   @Roles(Role.ADMIN, Role.MANAGER)

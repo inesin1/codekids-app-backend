@@ -2522,7 +2522,7 @@ components:
                   format: uri
                   pattern: '^https://'
                   nullable: true
-                  description: Personal link, used when neither the lesson nor the enrollment has one.
+                  description: Personal link, used when neither the lesson nor the enrollment has one. For TEACHER it is null once the lesson is canceled, rescheduled or ended more than 15 minutes ago.
         enrollment:
           type: object
           properties:

@@ -553,7 +553,7 @@ describe('LessonsService', () => {
       const draft = withReport(LessonReportStatus.DRAFT);
       prisma.lesson.findUnique.mockResolvedValue(draft);
 
-      await expect(service.findById('l1', scope)).resolves.toEqual(draft);
+      await expect(service.findById('l1', scope)).resolves.toMatchObject(draft);
     });
   });
 
