@@ -1554,6 +1554,146 @@ paths:
         '404':
           description: Image not found
 
+  /shop/orders:
+    post:
+      tags: [Shop]
+      summary: Order a product
+      description: 'Roles: STUDENT. Coins are debited immediately.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrderDto'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShopOrder'
+        '400':
+          description: Invalid fields or missing or unsupported country
+        '404':
+          description: Product not found
+        '409':
+          description: Product is unavailable, its price has changed or there are not enough coins
+    get:
+      tags: [Shop]
+      summary: List all orders
+      description: 'Roles: ADMIN, MANAGER'
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ShopOrderStatus' }
+      responses:
+        '200':
+          description: Orders, newest first
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginationEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/ShopStaffOrder' }
+
+  /shop/orders/my:
+    get:
+      tags: [Shop]
+      summary: Own orders
+      description: 'Roles: STUDENT'
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Orders, newest first
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginationEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/ShopOrder' }
+
+  /shop/orders/{id}/confirm:
+    post:
+      tags: [Shop]
+      summary: Confirm a new order
+      description: 'Roles: ADMIN, MANAGER. Moves NEW to CONFIRMED.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '201':
+          description: Updated order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShopStaffOrder'
+        '404':
+          description: Order not found
+        '409':
+          description: The current status does not allow this action
+
+  /shop/orders/{id}/fulfill:
+    post:
+      tags: [Shop]
+      summary: Fulfill a confirmed order
+      description: 'Roles: ADMIN, MANAGER. Moves CONFIRMED to FULFILLED. A free lesson credits the lesson price of the enrollment to the student balance.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enrollmentId:
+                  type: string
+                  description: Required for FREE_LESSON products.
+      responses:
+        '201':
+          description: Updated order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShopStaffOrder'
+        '400':
+          description: An active enrollment of the order student is required
+        '404':
+          description: Order not found
+        '409':
+          description: The current status does not allow this action
+
+  /shop/orders/{id}/cancel:
+    post:
+      tags: [Shop]
+      summary: Cancel an order
+      description: 'Roles: ADMIN, MANAGER. Moves NEW or CONFIRMED to CANCELED and refunds the coins.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '201':
+          description: Updated order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShopStaffOrder'
+        '404':
+          description: Order not found
+        '409':
+          description: The current status does not allow this action
+
   /audit-logs:
     get:
       tags: [Audit]
@@ -1843,146 +1983,6 @@ paths:
           description: Staff access required
 
 # ── Components ────────────────────────────────────────────────────────────────
-
-  /shop/orders:
-    post:
-      tags: [Shop]
-      summary: Order a product
-      description: 'Roles: STUDENT. Coins are debited immediately.'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateOrderDto'
-      responses:
-        '201':
-          description: Created
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ShopOrder'
-        '400':
-          description: Invalid fields or missing or unsupported country
-        '404':
-          description: Product not found
-        '409':
-          description: Product is unavailable, its price has changed or there are not enough coins
-    get:
-      tags: [Shop]
-      summary: List all orders
-      description: 'Roles: ADMIN, MANAGER'
-      parameters:
-        - $ref: '#/components/parameters/Page'
-        - $ref: '#/components/parameters/Limit'
-        - name: status
-          in: query
-          schema: { $ref: '#/components/schemas/ShopOrderStatus' }
-      responses:
-        '200':
-          description: Orders, newest first
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/PaginationEnvelope'
-                  - type: object
-                    required: [data]
-                    properties:
-                      data:
-                        type: array
-                        items: { $ref: '#/components/schemas/ShopStaffOrder' }
-
-  /shop/orders/my:
-    get:
-      tags: [Shop]
-      summary: Own orders
-      description: 'Roles: STUDENT'
-      parameters:
-        - $ref: '#/components/parameters/Page'
-        - $ref: '#/components/parameters/Limit'
-      responses:
-        '200':
-          description: Orders, newest first
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/PaginationEnvelope'
-                  - type: object
-                    required: [data]
-                    properties:
-                      data:
-                        type: array
-                        items: { $ref: '#/components/schemas/ShopOrder' }
-
-  /shop/orders/{id}/confirm:
-    post:
-      tags: [Shop]
-      summary: Confirm a new order
-      description: 'Roles: ADMIN, MANAGER. Moves NEW to CONFIRMED.'
-      parameters:
-        - $ref: '#/components/parameters/Id'
-      responses:
-        '201':
-          description: Updated order
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ShopStaffOrder'
-        '404':
-          description: Order not found
-        '409':
-          description: The current status does not allow this action
-
-  /shop/orders/{id}/fulfill:
-    post:
-      tags: [Shop]
-      summary: Fulfill a confirmed order
-      description: 'Roles: ADMIN, MANAGER. Moves CONFIRMED to FULFILLED. A free lesson credits the lesson price of the enrollment to the student balance.'
-      parameters:
-        - $ref: '#/components/parameters/Id'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                enrollmentId:
-                  type: string
-                  description: Required for FREE_LESSON products.
-      responses:
-        '201':
-          description: Updated order
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ShopStaffOrder'
-        '400':
-          description: An active enrollment of the order student is required
-        '404':
-          description: Order not found
-        '409':
-          description: The current status does not allow this action
-
-  /shop/orders/{id}/cancel:
-    post:
-      tags: [Shop]
-      summary: Cancel an order
-      description: 'Roles: ADMIN, MANAGER. Moves NEW or CONFIRMED to CANCELED and refunds the coins.'
-      parameters:
-        - $ref: '#/components/parameters/Id'
-      responses:
-        '201':
-          description: Updated order
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ShopStaffOrder'
-        '404':
-          description: Order not found
-        '409':
-          description: The current status does not allow this action
 
 components:
   securitySchemes:
