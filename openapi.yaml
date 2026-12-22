@@ -714,7 +714,7 @@ paths:
     get:
       tags: [Lessons]
       summary: Get the authenticated student’s home lessons
-      description: 'Roles: STUDENT. Returns the next scheduled lesson and latest completed lesson across the student’s history.'
+      description: 'Roles: STUDENT. nextLesson is the nearest scheduled lesson and stays until its duration has passed. upcoming holds the lessons after it. previousLesson is the latest completed lesson of the same enrollment, or of any enrollment when nothing is scheduled.'
       responses:
         '200':
           description: OK
@@ -2456,14 +2456,19 @@ components:
 
     StudentHomeLessons:
       type: object
-      required: [nextLesson, latestCompletedLesson]
+      required: [nextLesson, upcoming, previousLesson]
       properties:
         nextLesson:
           type: object
           nullable: true
           allOf:
             - $ref: '#/components/schemas/Lesson'
-        latestCompletedLesson:
+        upcoming:
+          type: array
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/Lesson'
+        previousLesson:
           type: object
           nullable: true
           allOf:

@@ -306,44 +306,139 @@ describe('LessonsService', () => {
     });
   });
 
-  it('returns the student’s next and latest completed lessons with student-visible fields only', async () => {
-    const nextLesson = scheduledLesson;
-    const latestCompletedLesson = {
-      ...scheduledLesson,
-      id: 'old-lesson',
-      status: LessonStatus.COMPLETED,
-      scheduledAt: new Date('2020-01-01T10:00:00.000Z'),
+  describe('student home', () => {
+    type HomeQuery = {
+      where: {
+        studentId: string;
+        status: LessonStatus;
+        enrollmentId?: string;
+        scheduledAt?: { gte: Date; lt?: Date };
+      };
+      select: unknown;
+      orderBy: unknown;
+      take?: number;
     };
-    prisma.lesson.findFirst
-      .mockResolvedValueOnce(nextLesson)
-      .mockResolvedValueOnce(latestCompletedLesson);
+    const lessonAt = (id: string, scheduledAt: string) => ({
+      ...scheduledLesson,
+      id,
+      scheduledAt: new Date(scheduledAt),
+    });
+    const arrangeScheduled = (...lessons: ReturnType<typeof lessonAt>[]) =>
+      prisma.lesson.findMany.mockImplementation(({ where, take }: HomeQuery) =>
+        Promise.resolve(
+          lessons
+            .filter(
+              ({ scheduledAt }) =>
+                (!where.scheduledAt || scheduledAt >= where.scheduledAt.gte) &&
+                (!where.scheduledAt?.lt || scheduledAt < where.scheduledAt.lt),
+            )
+            .slice(0, take),
+        ),
+      );
 
-    const result = await service.findStudentHome('student-1');
+    beforeEach(() => {
+      jest.useFakeTimers({
+        now: new Date('2026-12-22T14:00:00.000Z'),
+        doNotFake: ['nextTick', 'setImmediate'],
+      });
+      prisma.lesson.findFirst.mockResolvedValue(null);
+    });
 
-    expect(result.nextLesson?.id).toBe('l1');
-    expect(result.latestCompletedLesson?.id).toBe('old-lesson');
-    expect(prisma.lesson.findFirst).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({
+    afterEach(() => jest.useRealTimers());
+
+    it('keeps a lesson that is in progress as the next one', async () => {
+      arrangeScheduled(
+        lessonAt('live', '2026-12-22T13:30:00.000Z'),
+        lessonAt('later', '2026-12-22T16:00:00.000Z'),
+      );
+
+      const home = await service.findStudentHome('s1');
+
+      expect(home.nextLesson?.id).toBe('live');
+      expect(home.upcoming.map(({ id }) => id)).toEqual(['later']);
+    });
+
+    it('skips an ended lesson that nobody has completed', async () => {
+      arrangeScheduled(
+        lessonAt('ended', '2026-12-22T12:00:00.000Z'),
+        lessonAt('later', '2026-12-22T16:00:00.000Z'),
+      );
+
+      const home = await service.findStudentHome('s1');
+
+      expect(home.nextLesson?.id).toBe('later');
+      expect(home.upcoming).toEqual([]);
+    });
+
+    it('treats a lesson ending right now as ended', async () => {
+      arrangeScheduled(lessonAt('ended', '2026-12-22T13:00:00.000Z'));
+
+      const home = await service.findStudentHome('s1');
+
+      expect(home.nextLesson).toBeNull();
+    });
+
+    it('returns up to three upcoming lessons after the next one', async () => {
+      arrangeScheduled(
+        ...['23', '24', '25', '26', '27'].map((day) =>
+          lessonAt(day, `2026-12-${day}T10:00:00.000Z`),
+        ),
+      );
+
+      const home = await service.findStudentHome('s1');
+
+      expect(home.nextLesson?.id).toBe('23');
+      expect(home.upcoming.map(({ id }) => id)).toEqual(['24', '25', '26']);
+    });
+
+    it('takes the previous lesson from the same enrollment', async () => {
+      arrangeScheduled(lessonAt('next', '2026-12-23T10:00:00.000Z'));
+      prisma.lesson.findFirst.mockResolvedValue(
+        lessonAt('previous', '2026-12-16T10:00:00.000Z'),
+      );
+
+      const home = await service.findStudentHome('s1');
+
+      expect(home.previousLesson?.id).toBe('previous');
+      expect(firstCallArg<HomeQuery>(prisma.lesson.findFirst)).toMatchObject({
         where: {
-          studentId: 'student-1',
-          status: LessonStatus.SCHEDULED,
-          scheduledAt: { gte: expect.any(Date) as unknown as Date },
-        },
-        select: studentLessonSelect,
-      }),
-    );
-    expect(prisma.lesson.findFirst).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({
-        where: {
-          studentId: 'student-1',
+          studentId: 's1',
           status: LessonStatus.COMPLETED,
+          enrollmentId: 'e1',
         },
-        select: studentLessonSelect,
         orderBy: [{ scheduledAt: 'desc' }, { id: 'desc' }],
-      }),
-    );
+      });
+    });
+
+    it('takes the latest completed lesson when nothing is scheduled', async () => {
+      await service.findStudentHome('s1');
+
+      expect(firstCallArg<HomeQuery>(prisma.lesson.findFirst).where).toEqual({
+        studentId: 's1',
+        status: LessonStatus.COMPLETED,
+      });
+    });
+
+    it('returns empty home lessons', async () => {
+      await expect(service.findStudentHome('s1')).resolves.toEqual({
+        nextLesson: null,
+        upcoming: [],
+        previousLesson: null,
+      });
+    });
+
+    it('reads only the student’s own lessons with student-visible fields', async () => {
+      await service.findStudentHome('s1');
+
+      const queries = [prisma.lesson.findMany, prisma.lesson.findFirst].flatMap(
+        ({ mock }) => mock.calls as [HomeQuery][],
+      );
+      expect(queries).toHaveLength(3);
+      for (const [query] of queries) {
+        expect(query.where.studentId).toBe('s1');
+        expect(query.select).toBe(studentLessonSelect);
+      }
+    });
   });
 
   describe('response fields by scope', () => {
@@ -401,7 +496,10 @@ describe('LessonsService', () => {
     };
 
     it('hides a draft from a student in every lesson response', async () => {
-      const draft = withReport(LessonReportStatus.DRAFT);
+      const draft = {
+        ...withReport(LessonReportStatus.DRAFT),
+        scheduledAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      };
       prisma.lesson.findMany.mockResolvedValue([draft]);
       prisma.lesson.findUnique.mockResolvedValue(draft);
       prisma.lesson.findFirst.mockResolvedValue(draft);
@@ -413,7 +511,8 @@ describe('LessonsService', () => {
       expect(list.data[0].report).toBeNull();
       expect(card.report).toBeNull();
       expect(home.nextLesson?.report).toBeNull();
-      expect(home.latestCompletedLesson?.report).toBeNull();
+      expect(home.upcoming.map(({ report }) => report)).toEqual([null]);
+      expect(home.previousLesson?.report).toBeNull();
     });
 
     it('shows a submitted report to a student', async () => {
@@ -431,15 +530,6 @@ describe('LessonsService', () => {
       prisma.lesson.findUnique.mockResolvedValue(draft);
 
       await expect(service.findById('l1', scope)).resolves.toEqual(draft);
-    });
-  });
-
-  it('returns null home lessons when the student has no matching records', async () => {
-    prisma.lesson.findFirst.mockResolvedValue(null);
-
-    await expect(service.findStudentHome('student-1')).resolves.toEqual({
-      nextLesson: null,
-      latestCompletedLesson: null,
     });
   });
 

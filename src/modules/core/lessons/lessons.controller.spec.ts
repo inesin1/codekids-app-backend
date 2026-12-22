@@ -6,7 +6,8 @@ describe('LessonsController student home', () => {
   it('is student-only and derives the student id from the authenticated user', async () => {
     const findStudentHome = jest.fn().mockResolvedValue({
       nextLesson: null,
-      latestCompletedLesson: null,
+      upcoming: [],
+      previousLesson: null,
     });
     const controller = new LessonsController(
       { findStudentHome } as never,

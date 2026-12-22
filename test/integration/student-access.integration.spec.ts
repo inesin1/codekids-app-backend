@@ -305,25 +305,44 @@ describe('student-owned portal resources with PostgreSQL', () => {
       where: { id: firstLessonId },
       data: { scheduledAt: new Date('2020-01-01T10:00:00.000Z') },
     });
+    const otherEnrollment = await prisma.enrollment.create({
+      data: {
+        teacherId: managerId,
+        studentId: firstStudentId,
+        courseId,
+        lessonPrice: '25.00',
+        teacherRate: '12.00',
+      },
+    });
+    const otherLesson = await prisma.lesson.create({
+      data: {
+        enrollmentId: otherEnrollment.id,
+        teacherId: managerId,
+        studentId: firstStudentId,
+        scheduledAt: new Date('2020-02-01T10:00:00.000Z'),
+        status: LessonStatus.COMPLETED,
+      },
+    });
     const firstHome = await lessonsController.studentHome(request(firstActor));
     await prisma.lesson.update({
       where: { id: firstLessonId },
       data: { scheduledAt: new Date('2026-10-01T10:00:00.000Z') },
     });
+    await prisma.lesson.delete({ where: { id: otherLesson.id } });
     expect(firstHome.nextLesson?.id).toBe(studentHomeLessonId);
+    expect(firstHome.upcoming).toEqual([]);
     expect(firstHome.nextLesson?.meetingUrlOverride).toBe(meetingUrlOverride);
     expect(firstHome.nextLesson?.enrollment.meetingUrl).toBe(
       savedEnrollment.meetingUrl,
     );
-    expect(firstHome.latestCompletedLesson?.id).toBe(firstLessonId);
-    expect(firstHome.latestCompletedLesson?.report).not.toHaveProperty(
-      'extraNotes',
-    );
+    expect(firstHome.previousLesson?.id).toBe(firstLessonId);
+    expect(firstHome.previousLesson?.report).not.toHaveProperty('extraNotes');
     const secondHome = await lessonsController.studentHome(
       request(secondActor),
     );
     expect(secondHome.nextLesson).toBeNull();
-    expect(secondHome.latestCompletedLesson?.id).toBe(secondLessonId);
+    expect(secondHome.upcoming).toEqual([]);
+    expect(secondHome.previousLesson?.id).toBe(secondLessonId);
 
     const firstLessons = await lessonsController.findAll(request(firstActor), {
       dateFrom: '2026-10-01',

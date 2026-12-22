@@ -60,6 +60,9 @@ const lessonInclude = {
   },
 } as const;
 
+const MINUTE_MS = 60 * 1000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+
 @Injectable()
 export class LessonsService {
   constructor(
@@ -319,26 +322,53 @@ export class LessonsService {
 
   async findStudentHome(studentId: string) {
     const now = new Date();
-    const [nextLesson, latestCompletedLesson] = await Promise.all([
-      this.prisma.lesson.findFirst({
+    const scheduled = {
+      select: studentLessonSelect,
+      orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
+    } satisfies Prisma.LessonFindManyArgs;
+    // Prisma не сравнивает scheduledAt + durationMinutes с датой,
+    // поэтому конец уже начавшихся уроков проверяем в коде
+    const [started, future] = await Promise.all([
+      this.prisma.lesson.findMany({
+        ...scheduled,
+        where: {
+          studentId,
+          status: LessonStatus.SCHEDULED,
+          scheduledAt: { gte: new Date(now.getTime() - DAY_MS), lt: now },
+        },
+      }),
+      this.prisma.lesson.findMany({
+        ...scheduled,
         where: {
           studentId,
           status: LessonStatus.SCHEDULED,
           scheduledAt: { gte: now },
         },
-        select: studentLessonSelect,
-        orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
-      }),
-      this.prisma.lesson.findFirst({
-        where: { studentId, status: LessonStatus.COMPLETED },
-        select: studentLessonSelect,
-        orderBy: [{ scheduledAt: 'desc' }, { id: 'desc' }],
+        take: 4,
       }),
     ]);
+    const lessons = [
+      ...started.filter(
+        ({ scheduledAt, durationMinutes }) =>
+          scheduledAt.getTime() + durationMinutes * MINUTE_MS > now.getTime(),
+      ),
+      ...future,
+    ].map((lesson) => this.withoutDraftReport(lesson));
+    const nextLesson = lessons.at(0) ?? null;
+
+    const previousLesson = await this.prisma.lesson.findFirst({
+      where: {
+        studentId,
+        status: LessonStatus.COMPLETED,
+        ...(nextLesson && { enrollmentId: nextLesson.enrollmentId }),
+      },
+      select: studentLessonSelect,
+      orderBy: [{ scheduledAt: 'desc' }, { id: 'desc' }],
+    });
     return {
-      nextLesson: nextLesson && this.withoutDraftReport(nextLesson),
-      latestCompletedLesson:
-        latestCompletedLesson && this.withoutDraftReport(latestCompletedLesson),
+      nextLesson,
+      upcoming: lessons.slice(1, 4),
+      previousLesson: previousLesson && this.withoutDraftReport(previousLesson),
     };
   }
 

@@ -286,6 +286,17 @@ describe('lesson data visible to each role with PostgreSQL', () => {
     });
 
     it('GET /lessons/student-home', async () => {
+      await prisma.lesson.create({
+        data: {
+          enrollmentId,
+          teacherId,
+          studentId,
+          scheduledAt: new Date(Date.now() + 48 * 60 * 60 * 1000),
+          price: '25.00',
+          teacherRate: '12.00',
+        },
+      });
+
       const response = await lessons.studentHome(asStudent());
 
       expect(leakedKeys(response)).toEqual([]);
@@ -295,7 +306,8 @@ describe('lesson data visible to each role with PostgreSQL', () => {
           meetingUrlOverride: 'https://meet.example.test/single',
           teacher: visibleTeacher(),
         },
-        latestCompletedLesson: visibleCompletedLesson(),
+        upcoming: [{ enrollmentId, teacher: visibleTeacher() }],
+        previousLesson: visibleCompletedLesson(),
       });
     });
 
@@ -401,7 +413,7 @@ describe('lesson data visible to each role with PostgreSQL', () => {
         files: Array(3).fill(['notes.txt']) as string[][],
       });
       const home = await lessons.studentHome(asStudent());
-      expect(home.latestCompletedLesson).toMatchObject({
+      expect(home.previousLesson).toMatchObject({
         id: completedLessonId,
         report: null,
         materials: [{ title: 'notes.txt' }],
