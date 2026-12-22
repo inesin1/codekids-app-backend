@@ -79,12 +79,23 @@ model TeacherProfile {
 // ---------------------------------------------------------------------------
 // Профиль ученика
 // ---------------------------------------------------------------------------
+// Где проходят уроки ученика
+enum LessonPlatform {
+  CODEKIDS
+  GOOGLE_MEET
+  TELEMOST
+  DISCORD
+}
+
 model StudentProfile {
   userId String @id
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   parentName     String?
   balance        Decimal @default(0) @db.Decimal(12, 2)
+
+  lessonPlatform LessonPlatform?
+  meetingUrl     String? // личная ссылка: действует, если своей нет у урока и курса
 
   enrollments       Enrollment[]
   scheduleTemplates ScheduleTemplate[]

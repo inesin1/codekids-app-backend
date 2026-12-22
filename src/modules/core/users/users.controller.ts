@@ -22,6 +22,7 @@ import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { CreateStudentDto } from './dto/create-student.dto';
 import { CreateStaffDto } from './dto/create-staff.dto';
+import { LessonPlatformDto } from './dto/lesson-platform.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import {
   FindUsersQueryDto,
@@ -123,6 +124,12 @@ export class UsersController {
       type: avatar.mimeType,
       disposition: 'inline',
     });
+  }
+
+  @Roles(Role.ADMIN, Role.MANAGER)
+  @Patch('students/:id/lesson-platform')
+  setLessonPlatform(@Param('id') id: string, @Body() dto: LessonPlatformDto) {
+    return this.usersService.setLessonPlatform(id, dto);
   }
 
   @Roles(Role.ADMIN)
