@@ -11,6 +11,7 @@ import { CoinsService } from '../../src/modules/core/coins/coins.service';
 import { LessonsService } from '../../src/modules/core/lessons/lessons.service';
 import { PaymentsService } from '../../src/modules/core/payments/payments.service';
 import { OrdersService } from '../../src/modules/core/shop/orders.service';
+import { ProductsService } from '../../src/modules/core/shop/products.service';
 
 describe('shop orders with PostgreSQL', () => {
   let prisma: PrismaService;
@@ -193,6 +194,23 @@ describe('shop orders with PostgreSQL', () => {
     expect(rejected).toHaveLength(1);
     expect(rejected[0].reason).toBeInstanceOf(ConflictException);
   }
+
+  it('lists the starting products in the order of the spec', async () => {
+    const catalog = await new ProductsService(prisma, audit).findForStudent();
+
+    expect(
+      catalog.map(({ id }) => id).filter((id) => id.startsWith('shop-')),
+    ).toEqual([
+      'shop-free-lesson',
+      'shop-robux',
+      'shop-steam',
+      'shop-discord-nitro',
+      'shop-minecraft',
+      'shop-mug',
+      'shop-mousepad',
+      'shop-merch',
+    ]);
+  });
 
   it('lets only one of two concurrent orders spend the same coins', async () => {
     const dto = await createProduct(50);

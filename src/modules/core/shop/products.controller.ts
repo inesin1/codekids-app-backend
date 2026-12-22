@@ -7,11 +7,13 @@ import {
   Param,
   Patch,
   Post,
+  Res,
   StreamableFile,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
 import { Role } from '../../../generated/client';
 import { Roles } from '../../common/auth/decorators/roles.decorator';
 import { CreateProductDto } from './dto/create-product.dto';
@@ -61,12 +63,16 @@ export class ProductsController {
     return this.productsService.uploadImage(id, Uint8Array.from(file.buffer));
   }
 
-  @Header('Cache-Control', 'private, no-store')
   @Header('X-Content-Type-Options', 'nosniff')
   @Roles(Role.ADMIN, Role.MANAGER, Role.STUDENT)
   @Get('products/:id/image')
-  async getImage(@Param('id') id: string) {
+  async getImage(
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Pick<Response, 'set'>,
+  ) {
     const image = await this.productsService.findImage(id);
+    // not @Header: it is applied before the handler, so errors would be cached too
+    res.set('Cache-Control', 'private, max-age=31536000, immutable');
     return new StreamableFile(Buffer.from(image.data), {
       type: image.mimeType,
       disposition: 'inline',

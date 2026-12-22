@@ -108,12 +108,13 @@ ALTER TABLE "shop_orders" ADD CONSTRAINT "shop_orders_productId_fkey" FOREIGN KE
 
 
 -- Seed
-INSERT INTO "shop_products" ("id", "type", "name", "price", "countries", "isComingSoon", "updatedAt") VALUES
-  ('shop-free-lesson', 'FREE_LESSON', 'Бесплатный урок', 330, '{}', false, CURRENT_TIMESTAMP),
-  ('shop-robux', 'GENERAL', '400 робуксов', 200, '{}', false, CURRENT_TIMESTAMP),
-  ('shop-steam', 'GENERAL', 'Пополнение Steam на 500 ₽', 210, '{}', false, CURRENT_TIMESTAMP),
-  ('shop-discord-nitro', 'GENERAL', 'Discord Nitro Basic на месяц', 180, '{}', false, CURRENT_TIMESTAMP),
-  ('shop-minecraft', 'GENERAL', '1720 Minecoins для Minecraft', 450, '{}', false, CURRENT_TIMESTAMP),
-  ('shop-mug', 'GENERAL', 'Кружка CodeKids', 280, '{RU,BY,KZ}', false, CURRENT_TIMESTAMP),
-  ('shop-mousepad', 'GENERAL', 'Коврик для мыши 35×25 см', 220, '{RU,BY,KZ}', false, CURRENT_TIMESTAMP),
-  ('shop-merch', 'GENERAL', 'Мерч CodeKids', NULL, '{}', true, CURRENT_TIMESTAMP);
+-- createdAt differs per row: the catalogue is sorted by it
+INSERT INTO "shop_products" ("id", "type", "name", "price", "countries", "isComingSoon", "createdAt", "updatedAt") VALUES
+  ('shop-free-lesson', 'FREE_LESSON', 'Бесплатный урок', 330, '{}', false, CURRENT_TIMESTAMP + INTERVAL '1 milliseconds', CURRENT_TIMESTAMP),
+  ('shop-robux', 'GENERAL', '400 робуксов', 200, '{}', false, CURRENT_TIMESTAMP + INTERVAL '2 milliseconds', CURRENT_TIMESTAMP),
+  ('shop-steam', 'GENERAL', 'Пополнение Steam на 500 ₽', 210, '{}', false, CURRENT_TIMESTAMP + INTERVAL '3 milliseconds', CURRENT_TIMESTAMP),
+  ('shop-discord-nitro', 'GENERAL', 'Discord Nitro Basic на месяц', 180, '{}', false, CURRENT_TIMESTAMP + INTERVAL '4 milliseconds', CURRENT_TIMESTAMP),
+  ('shop-minecraft', 'GENERAL', '1720 Minecoins для Minecraft', 450, '{}', false, CURRENT_TIMESTAMP + INTERVAL '5 milliseconds', CURRENT_TIMESTAMP),
+  ('shop-mug', 'GENERAL', 'Кружка CodeKids', 280, '{RU,BY,KZ}', false, CURRENT_TIMESTAMP + INTERVAL '6 milliseconds', CURRENT_TIMESTAMP),
+  ('shop-mousepad', 'GENERAL', 'Коврик для мыши 35×25 см', 220, '{RU,BY,KZ}', false, CURRENT_TIMESTAMP + INTERVAL '7 milliseconds', CURRENT_TIMESTAMP),
+  ('shop-merch', 'GENERAL', 'Мерч CodeKids', NULL, '{}', true, CURRENT_TIMESTAMP + INTERVAL '8 milliseconds', CURRENT_TIMESTAMP);
