@@ -43,6 +43,7 @@ const staffOrderSelect = {
       user: { select: { firstName: true, lastName: true, contacts: true } },
       enrollments: {
         where: { isActive: true },
+        orderBy: { id: 'asc' },
         select: {
           id: true,
           lessonPrice: true,
@@ -117,6 +118,9 @@ export class OrdersService {
         amount: -dto.price,
         orderId: order.id,
       });
+      // Telegram раньше аудита, здесь и в changeStatus: аудит берёт KEY SHARE на автора,
+      // а рассылки блокируют строки users получателей, и встречные транзакции встают в deadlock
+      await this.notifier.shopOrderChanged(order.id, tx);
       await this.audit.record(
         {
           action: 'shop_order.created',
@@ -126,7 +130,6 @@ export class OrdersService {
         },
         tx,
       );
-      await this.notifier.shopOrderChanged(order.id, tx);
       return order;
     });
   }
@@ -239,8 +242,6 @@ export class OrdersService {
         select: staffOrderSelect,
       });
       const details = await effect?.(tx, order);
-      // Telegram раньше аудита: аудит берёт KEY SHARE на автора, и два менеджера
-      // встали бы в deadlock на блокировках получателей
       await this.notifier.shopOrderChanged(id, tx);
       await this.audit.record(
         {

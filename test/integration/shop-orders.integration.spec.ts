@@ -8,6 +8,7 @@ import { PrismaService } from '../../src/modules/common/prisma/prisma.service';
 import { TelegramNotifier } from '../../src/modules/common/telegram/telegram.notifier';
 import { TelegramService } from '../../src/modules/common/telegram/telegram.service';
 import { CoinsService } from '../../src/modules/core/coins/coins.service';
+import { LessonsService } from '../../src/modules/core/lessons/lessons.service';
 import { PaymentsService } from '../../src/modules/core/payments/payments.service';
 import { OrdersService } from '../../src/modules/core/shop/orders.service';
 
@@ -16,6 +17,7 @@ describe('shop orders with PostgreSQL', () => {
   let cls: ClsService;
   let audit: AuditService;
   let orders: OrdersService;
+  let lessons: LessonsService;
   let studentId: string;
   let teacherId: string;
   let managerIds: string[];
@@ -38,13 +40,19 @@ describe('shop orders with PostgreSQL', () => {
       get: () => ({ user: { id: actorId }, headers: {} }),
     } as unknown as ClsService;
     audit = new AuditService(prisma, cls);
+    const notifier = new TelegramNotifier(
+      prisma,
+      new TelegramService(prisma, config),
+      config,
+    );
     orders = new OrdersService(
       prisma,
       audit,
       new CoinsService(prisma, audit),
       new PaymentsService(prisma, audit),
-      new TelegramNotifier(prisma, new TelegramService(prisma, config), config),
+      notifier,
     );
+    lessons = new LessonsService(prisma, audit, notifier);
   });
 
   beforeEach(async () => {
@@ -85,7 +93,16 @@ describe('shop orders with PostgreSQL', () => {
     await prisma.telegramNotification.deleteMany({
       where: { entityId: { in: orderIds } },
     });
-    await prisma.auditLog.deleteMany({ where: { entityId: { in: orderIds } } });
+    const lessonRows = await prisma.lesson.findMany({
+      where: { studentId },
+      select: { id: true },
+    });
+    await prisma.auditLog.deleteMany({
+      where: {
+        entityId: { in: [...orderIds, ...lessonRows.map(({ id }) => id)] },
+      },
+    });
+    await prisma.lesson.deleteMany({ where: { studentId } });
     await prisma.coinEntry.deleteMany({ where: { studentId } });
     await prisma.shopOrder.deleteMany({ where: { studentId } });
     await prisma.shopProduct.deleteMany({ where: { id: { in: productIds } } });
@@ -134,6 +151,42 @@ describe('shop orders with PostgreSQL', () => {
       where: { userId: studentId },
       select: { coinBalance: true, balance: true },
     });
+
+  async function createManagers() {
+    for (const id of managerIds) {
+      await prisma.user.create({
+        data: {
+          id,
+          firstName: 'Integration',
+          lastName: 'Manager',
+          staffRoles: ['MANAGER'],
+          telegramChatId: id,
+        },
+      });
+    }
+  }
+
+  // держим обе транзакции после аудита, чтобы их блокировки пересеклись
+  async function overlapAfterAudit(
+    actorFor: (action: string) => string,
+    run: () => Promise<unknown>,
+  ) {
+    const real = new AuditService(prisma, cls);
+    let recorded = 0;
+    const spy = jest
+      .spyOn(audit, 'record')
+      .mockImplementation(async (entry, db) => {
+        actorId = actorFor(entry.action);
+        await real.record(entry, db);
+        recorded++;
+        for (let i = 0; recorded < 2 && i < 50; i++) await sleep(20);
+      });
+    try {
+      await run();
+    } finally {
+      spy.mockRestore();
+    }
+  }
 
   function expectOneConflict(results: PromiseSettledResult<unknown>[]) {
     const rejected = results.filter((result) => result.status === 'rejected');
@@ -214,17 +267,7 @@ describe('shop orders with PostgreSQL', () => {
   });
 
   it('lets two managers change different orders at once', async () => {
-    for (const id of managerIds) {
-      await prisma.user.create({
-        data: {
-          id,
-          firstName: 'Integration',
-          lastName: 'Manager',
-          staffRoles: ['MANAGER'],
-          telegramChatId: id,
-        },
-      });
-    }
+    await createManagers();
     await prisma.studentProfile.update({
       where: { userId: studentId },
       data: { coinBalance: 100 },
@@ -233,22 +276,49 @@ describe('shop orders with PostgreSQL', () => {
     const first = await orders.create(studentId, dto);
     const second = await orders.create(studentId, dto);
 
-    // держим обе транзакции после аудита, чтобы их блокировки пересеклись
-    const real = new AuditService(prisma, cls);
-    let recorded = 0;
-    const spy = jest.spyOn(audit, 'record').mockImplementation(async (...a) => {
-      actorId = managerIds[recorded++];
-      await real.record(...a);
-      for (let i = 0; recorded < 2 && i < 50; i++) await sleep(20);
-    });
-    try {
-      await Promise.all([orders.confirm(first.id), orders.confirm(second.id)]);
-    } finally {
-      spy.mockRestore();
-    }
+    let changed = 0;
+    await overlapAfterAudit(
+      () => managerIds[changed++],
+      () => Promise.all([orders.confirm(first.id), orders.confirm(second.id)]),
+    );
 
     await expect(
       prisma.shopOrder.count({ where: { studentId, status: 'CONFIRMED' } }),
     ).resolves.toBe(2);
+  });
+
+  it('lets a student order while a manager cancels their lesson', async () => {
+    await createManagers();
+    const enrollment = await createEnrollment('1500.00');
+    const lesson = await prisma.lesson.create({
+      data: {
+        enrollmentId: enrollment.id,
+        teacherId,
+        studentId,
+        scheduledAt: new Date('2027-01-10T10:00:00Z'),
+      },
+    });
+    const dto = await createProduct(50);
+
+    await overlapAfterAudit(
+      (action) => (action === 'shop_order.created' ? studentId : managerIds[0]),
+      () =>
+        Promise.all([orders.create(studentId, dto), lessons.cancel(lesson.id)]),
+    );
+
+    await expect(
+      prisma.lesson.findUniqueOrThrow({ where: { id: lesson.id } }),
+    ).resolves.toMatchObject({ status: 'CANCELED' });
+    // без автора аудит не блокирует строку users и тест ничего не проверяет
+    await expect(
+      prisma.auditLog.findMany({
+        where: { userId: { in: [studentId, managerIds[0]] } },
+        select: { action: true },
+        orderBy: { action: 'asc' },
+      }),
+    ).resolves.toEqual([
+      { action: 'lesson.canceled' },
+      { action: 'shop_order.created' },
+    ]);
   });
 });
