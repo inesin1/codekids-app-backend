@@ -126,7 +126,7 @@ describe('lesson data visible to each role with PostgreSQL', () => {
       rescheduleRequestChanged: jest.fn(),
     } as unknown as TelegramNotifier;
     const lessonsService = new LessonsService(prisma, audit, notifier);
-    lessons = new LessonsController(lessonsService, {} as never);
+    lessons = new LessonsController(lessonsService, {} as never, {} as never);
     materials = new MaterialsController(
       new MaterialsService(prisma, audit, notifier),
       lessonsService,

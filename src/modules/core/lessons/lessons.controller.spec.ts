@@ -12,6 +12,7 @@ describe('LessonsController student home', () => {
     const controller = new LessonsController(
       { findStudentHome } as never,
       {} as never,
+      {} as never,
     );
 
     const studentHome = Object.getOwnPropertyDescriptor(
@@ -22,5 +23,31 @@ describe('LessonsController student home', () => {
     await controller.studentHome({ user: { id: 'student-1' } } as never);
 
     expect(findStudentHome).toHaveBeenCalledWith('student-1');
+  });
+});
+
+describe('LessonsController video lesson', () => {
+  it('is closed to parents and joins as the authenticated user', async () => {
+    const join = jest.fn().mockResolvedValue({ url: 'room-url' });
+    const controller = new LessonsController(
+      {} as never,
+      {} as never,
+      { join } as never,
+    );
+    const handler = Object.getOwnPropertyDescriptor(
+      LessonsController.prototype,
+      'join',
+    )?.value as LessonsController['join'];
+    expect(Reflect.getMetadata(ROLES_KEY, handler)).toEqual([
+      Role.ADMIN,
+      Role.MANAGER,
+      Role.TEACHER,
+      Role.STUDENT,
+    ]);
+
+    const user = { id: 'student-1', roles: [Role.STUDENT] };
+    await controller.join({ user } as never, 'lesson-1');
+
+    expect(join).toHaveBeenCalledWith('lesson-1', user);
   });
 });

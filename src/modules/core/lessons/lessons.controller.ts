@@ -4,6 +4,8 @@ import {
   Delete,
   ForbiddenException,
   Get,
+  Header,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -12,6 +14,7 @@ import {
 } from '@nestjs/common';
 import { Role } from '../../../generated/client';
 import { Roles } from '../../common/auth/decorators/roles.decorator';
+import { ClassroomService } from './classroom.service';
 import { LessonsService } from './lessons.service';
 import { LessonGenerationService } from './lesson-generation.service';
 import { CreateLessonDto } from './dto/create-lesson.dto';
@@ -26,6 +29,7 @@ export class LessonsController {
   constructor(
     private readonly lessonsService: LessonsService,
     private readonly lessonGenerationService: LessonGenerationService,
+    private readonly classroomService: ClassroomService,
   ) {}
 
   @Roles(Role.ADMIN, Role.MANAGER)
@@ -93,6 +97,14 @@ export class LessonsController {
     return this.lessonsService.withoutExpiredPersonalLink(
       await this.lessonsService.complete(id),
     );
+  }
+
+  @Roles(Role.ADMIN, Role.MANAGER, Role.TEACHER, Role.STUDENT)
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(200)
+  @Post(':id/join')
+  join(@Req() req: Express.Request, @Param('id') id: string) {
+    return this.classroomService.join(id, req.user!);
   }
 
   @Roles(Role.ADMIN, Role.MANAGER)
