@@ -2509,7 +2509,20 @@ components:
         teacher:
           $ref: '#/components/schemas/ProfileWithUser'
         student:
-          $ref: '#/components/schemas/ProfileWithUser'
+          allOf:
+            - $ref: '#/components/schemas/ProfileWithUser'
+            - type: object
+              properties:
+                lessonPlatform:
+                  nullable: true
+                  allOf:
+                    - $ref: '#/components/schemas/LessonPlatform'
+                meetingUrl:
+                  type: string
+                  format: uri
+                  pattern: '^https://'
+                  nullable: true
+                  description: Personal link, used when neither the lesson nor the enrollment has one.
         enrollment:
           type: object
           properties:

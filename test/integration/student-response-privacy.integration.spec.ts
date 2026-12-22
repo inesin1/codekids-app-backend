@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import {
+  LessonPlatform,
   LessonReportStatus,
   LessonStatus,
   RescheduleRequestType,
@@ -34,6 +35,8 @@ const HIDDEN_FROM_STUDENT = [
   'staffRoles',
   'telegramChatId',
   'telegramBindingVersion',
+  'parentName',
+  'balance',
 ];
 
 const leakedKeys = (response: unknown) => {
@@ -48,7 +51,9 @@ const toJson = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 const user = { omit: { password: true } } as const;
 const fullLesson = {
   teacher: { include: { user } },
-  student: { select: { userId: true, user } },
+  student: {
+    select: { userId: true, lessonPlatform: true, meetingUrl: true, user },
+  },
   enrollment: {
     select: { id: true, courseId: true, course: true, meetingUrl: true },
   },
@@ -165,7 +170,13 @@ describe('lesson data visible to each role with PostgreSQL', () => {
       data: {
         ...privateFields('student'),
         firstName: 'Student',
-        studentProfile: { create: {} },
+        studentProfile: {
+          create: {
+            parentName: 'Parent',
+            lessonPlatform: LessonPlatform.TELEMOST,
+            meetingUrl: 'https://telemost.example.test/kid',
+          },
+        },
       },
     }));
     ({ id: staffId } = await prisma.user.create({
@@ -256,7 +267,11 @@ describe('lesson data visible to each role with PostgreSQL', () => {
       status: LessonStatus.COMPLETED,
       durationMinutes: 60,
       teacher: visibleTeacher(),
-      student: { user: { id: studentId, firstName: 'Student' } },
+      student: {
+        lessonPlatform: LessonPlatform.TELEMOST,
+        meetingUrl: 'https://telemost.example.test/kid',
+        user: { id: studentId, firstName: 'Student' },
+      },
       enrollment: {
         meetingUrl: 'https://meet.example.test/class',
         course: { id: courseId },

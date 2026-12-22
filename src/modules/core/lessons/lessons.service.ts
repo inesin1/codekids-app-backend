@@ -41,6 +41,8 @@ const lessonInclude = {
   student: {
     select: {
       userId: true,
+      lessonPlatform: true,
+      meetingUrl: true,
       user: { omit: { password: true } },
     },
   },
