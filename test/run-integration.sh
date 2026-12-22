@@ -72,7 +72,7 @@ container_id="$(docker run --detach --rm \
   postgres:17-alpine)"
 
 attempt=0
-until docker exec "$container_id" pg_isready --quiet --username="$db_user" --dbname="$db_name"; do
+until docker exec "$container_id" pg_isready --quiet --host=127.0.0.1 --username="$db_user" --dbname="$db_name"; do
   attempt=$((attempt + 1))
   if (( attempt >= 60 )); then
     echo 'Timed out waiting for the isolated PostgreSQL container.' >&2

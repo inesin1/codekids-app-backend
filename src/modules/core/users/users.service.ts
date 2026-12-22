@@ -407,6 +407,14 @@ export class UsersService {
     });
   }
 
+  async hasTaught(teacherId: string, studentId: string) {
+    const lesson = await this.prisma.lesson.findFirst({
+      where: { teacherId, studentId },
+      select: { id: true },
+    });
+    return lesson != null;
+  }
+
   async findAvatar(userId: string) {
     const avatar = await this.prisma.userAvatar.findUnique({
       where: { userId },

@@ -117,7 +117,7 @@ export class LessonsController {
       return { teacherUserId: user.id };
     }
     if (user.roles.includes(Role.STUDENT)) {
-      return { studentUserId: user.id, hideInternalNotes: true };
+      return { studentUserId: user.id };
     }
     throw new ForbiddenException();
   }

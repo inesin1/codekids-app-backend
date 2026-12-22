@@ -112,7 +112,11 @@ export class UsersController {
   async getAvatar(@Req() req: Express.Request, @Param('id') id: string) {
     const { id: userId, roles } = req.user!;
     const isStaff = roles.includes(Role.ADMIN) || roles.includes(Role.MANAGER);
-    if (!isStaff && id !== userId) throw new ForbiddenException();
+    const canView =
+      isStaff ||
+      id === userId ||
+      (await this.usersService.hasTaught(id, userId));
+    if (!canView) throw new ForbiddenException();
 
     const avatar = await this.usersService.findAvatar(id);
     return new StreamableFile(Buffer.from(avatar.data), {

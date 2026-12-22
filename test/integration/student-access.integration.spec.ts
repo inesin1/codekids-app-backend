@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import {
+  LessonReportStatus,
   LessonStatus,
   RescheduleRequestType,
   Role,
@@ -11,7 +12,7 @@ import { AuthService } from '../../src/modules/common/auth/auth.service';
 import { JwtAuthGuard } from '../../src/modules/common/auth/guards/auth.guard';
 import { JwtService } from '@nestjs/jwt';
 import { Reflector } from '@nestjs/core';
-import { ExecutionContext } from '@nestjs/common';
+import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { TelegramNotifier } from '../../src/modules/common/telegram/telegram.notifier';
 import { TelegramService } from '../../src/modules/common/telegram/telegram.service';
 import { AuditService } from '../../src/modules/common/audit/audit.service';
@@ -167,6 +168,7 @@ describe('student-owned portal resources with PostgreSQL', () => {
           covered: 'First covered',
           results: 'First result',
           extraNotes: 'first internal note',
+          status: LessonReportStatus.SUBMITTED,
         },
         {
           lessonId: secondLessonId,
@@ -174,6 +176,7 @@ describe('student-owned portal resources with PostgreSQL', () => {
           covered: 'Second covered',
           results: 'Second result',
           extraNotes: 'second internal note',
+          status: LessonReportStatus.SUBMITTED,
         },
       ],
     });
@@ -256,6 +259,37 @@ describe('student-owned portal resources with PostgreSQL', () => {
     await prisma.$disconnect();
   });
 
+  it('shows a teacher photo only to the students of that teacher', async () => {
+    const photo = { mimeType: 'image/png', data: Buffer.from('photo') };
+    await prisma.userAvatar.createMany({
+      data: [teacherId, managerId, secondStudentId].map((userId) => ({
+        userId,
+        ...photo,
+      })),
+    });
+    const controller = new UsersController(
+      new UsersService(prisma, audit as unknown as AuditService),
+    );
+    const load = (actorId: string, role: Role, userId: string) =>
+      controller.getAvatar(
+        { user: { id: actorId, roles: [role] } } as never,
+        userId,
+      );
+
+    await expect(
+      load(firstStudentId, Role.STUDENT, teacherId),
+    ).resolves.toBeDefined();
+    // managerId тоже преподаватель, но уроков с этим учеником у него нет
+    for (const userId of [managerId, secondStudentId]) {
+      await expect(
+        load(firstStudentId, Role.STUDENT, userId),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    }
+    await expect(
+      load(teacherId, Role.TEACHER, secondStudentId),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it('keeps repeated contacts and Telegram IDs independent and scopes lessons, reports, files, balances, and requests to each student', async () => {
     const firstUser = await prisma.user.findUniqueOrThrow({
       where: { id: firstStudentId },
@@ -302,23 +336,44 @@ describe('student-owned portal resources with PostgreSQL', () => {
       where: { id: firstLessonId },
       data: { scheduledAt: new Date('2020-01-01T10:00:00.000Z') },
     });
+    const otherEnrollment = await prisma.enrollment.create({
+      data: {
+        teacherId: managerId,
+        studentId: firstStudentId,
+        courseId,
+        lessonPrice: '25.00',
+        teacherRate: '12.00',
+      },
+    });
+    const otherLesson = await prisma.lesson.create({
+      data: {
+        enrollmentId: otherEnrollment.id,
+        teacherId: managerId,
+        studentId: firstStudentId,
+        scheduledAt: new Date('2020-02-01T10:00:00.000Z'),
+        status: LessonStatus.COMPLETED,
+      },
+    });
     const firstHome = await lessonsController.studentHome(request(firstActor));
     await prisma.lesson.update({
       where: { id: firstLessonId },
       data: { scheduledAt: new Date('2026-10-01T10:00:00.000Z') },
     });
+    await prisma.lesson.delete({ where: { id: otherLesson.id } });
     expect(firstHome.nextLesson?.id).toBe(studentHomeLessonId);
+    expect(firstHome.upcoming).toEqual([]);
     expect(firstHome.nextLesson?.meetingUrlOverride).toBe(meetingUrlOverride);
     expect(firstHome.nextLesson?.enrollment.meetingUrl).toBe(
       savedEnrollment.meetingUrl,
     );
-    expect(firstHome.latestCompletedLesson?.id).toBe(firstLessonId);
-    expect(firstHome.latestCompletedLesson?.report?.extraNotes).toBeNull();
+    expect(firstHome.previousLesson?.id).toBe(firstLessonId);
+    expect(firstHome.previousLesson?.report).not.toHaveProperty('extraNotes');
     const secondHome = await lessonsController.studentHome(
       request(secondActor),
     );
     expect(secondHome.nextLesson).toBeNull();
-    expect(secondHome.latestCompletedLesson?.id).toBe(secondLessonId);
+    expect(secondHome.upcoming).toEqual([]);
+    expect(secondHome.previousLesson?.id).toBe(secondLessonId);
 
     const firstLessons = await lessonsController.findAll(request(firstActor), {
       dateFrom: '2026-10-01',
@@ -328,15 +383,16 @@ describe('student-owned portal resources with PostgreSQL', () => {
       limit: 20,
     });
     expect(firstLessons.data.map(({ id }) => id)).toEqual([firstLessonId]);
-    expect(firstLessons.data[0].report?.extraNotes).toBeNull();
-    expect((await lessons.findById(firstLessonId)).report?.extraNotes).toBe(
+    expect(firstLessons.data[0].report).not.toHaveProperty('extraNotes');
+    expect((await lessons.findById(firstLessonId)).report).toHaveProperty(
+      'extraNotes',
       'first internal note',
     );
     const firstLessonCard = await lessonsController.findById(
       request(firstActor),
       firstLessonId,
     );
-    expect(firstLessonCard.report?.extraNotes).toBeNull();
+    expect(firstLessonCard.report).not.toHaveProperty('extraNotes');
     await expect(
       lessonsController.findById(request(firstActor), secondLessonId),
     ).rejects.toMatchObject({ status: 403 });
@@ -345,7 +401,7 @@ describe('student-owned portal resources with PostgreSQL', () => {
       request(firstActor),
       firstLessonId,
     );
-    expect(visibleReport.extraNotes).toBeNull();
+    expect(visibleReport).not.toHaveProperty('extraNotes');
     await expect(
       reportsController.findByLessonId(request(firstActor), secondLessonId),
     ).rejects.toMatchObject({ status: 403 });

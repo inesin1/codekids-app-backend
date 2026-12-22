@@ -173,6 +173,7 @@ describe('Lesson transitions, balances and payouts with PostgreSQL', () => {
       where: { id: row.id },
       data: {
         status: LessonStatus.COMPLETED,
+        scheduledAt: completedAt,
         completedAt,
         price: '100.25',
         teacherRate: '50.10',
@@ -270,9 +271,10 @@ describe('Lesson transitions, balances and payouts with PostgreSQL', () => {
     await reportService.submit(row.id);
     expect(notifier.queueReport).toHaveBeenCalledTimes(1);
     // Move fixture time beyond the window before testing the final calculation.
+    const historicalTime = new Date('2020-01-05T12:00:00Z');
     await prisma.lesson.update({
       where: { id: row.id },
-      data: { completedAt: new Date('2020-01-05T12:00:00Z') },
+      data: { scheduledAt: historicalTime, completedAt: historicalTime },
     });
     const saved = await payouts().calculate({
       teacherId: teacherIds[0],
@@ -304,6 +306,106 @@ describe('Lesson transitions, balances and payouts with PostgreSQL', () => {
         await prisma.payout.findUniqueOrThrow({ where: { id: saved.id } })
       ).totalPay.toFixed(2),
     ).toBe('50.10');
+  });
+
+  it('blocks a payout until every lesson in the period leaves SCHEDULED', async () => {
+    await completedLesson();
+    const pending = await lesson();
+    await prisma.lesson.update({
+      where: { id: pending.id },
+      data: { scheduledAt: new Date('2020-01-31T12:00:00Z') },
+    });
+    const payoutService = payouts('0');
+    await expect(
+      payoutService.calculate({
+        teacherId: teacherIds[0],
+        ...historicalPeriod,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(await payoutService.calculateAll(historicalPeriod)).toEqual({
+      created: [],
+      skipped: [teacherIds[0]],
+    });
+    await service.complete(pending.id);
+    const saved = await payoutService.calculate({
+      teacherId: teacherIds[0],
+      ...historicalPeriod,
+    });
+    expect(saved.totalPay.toFixed(2)).toBe('100.20');
+  });
+
+  it('keeps lessons out of a period that already has a payout', async () => {
+    await completedLesson();
+    await payouts().calculate({
+      teacherId: teacherIds[0],
+      ...historicalPeriod,
+    });
+    const pending = await lesson();
+    const participants = {
+      enrollmentId: enrollmentIds[0],
+      teacherId: teacherIds[0],
+      studentId,
+    };
+    const paidDate = '2020-01-31T12:00:00Z';
+
+    await expect(
+      service.create({ ...participants, scheduledAt: paidDate }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      service.update(pending.id, { scheduledAt: paidDate }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      service.reschedule(pending.id, { newDate: paidDate }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(
+      await prisma.lesson.findUniqueOrThrow({ where: { id: pending.id } }),
+    ).toMatchObject({
+      status: LessonStatus.SCHEDULED,
+      scheduledAt: pending.scheduledAt,
+    });
+
+    const template = await prisma.scheduleTemplate.create({
+      data: {
+        ...participants,
+        slots: { create: { dayOfWeek: DayOfWeek.MONDAY, startTime: '12:00' } },
+      },
+    });
+    expect(
+      await service.generate({
+        dateFrom: '2020-01-27T00:00:00Z',
+        dateTo: '2020-02-04T00:00:00Z',
+        templateIds: [template.id],
+      }),
+    ).toEqual({ count: 1 });
+    expect(
+      await prisma.lesson.findMany({
+        where: { templateId: template.id },
+        select: { scheduledAt: true },
+      }),
+    ).toEqual([{ scheduledAt: new Date('2020-02-03T09:00:00Z') }]);
+
+    await service.create({
+      ...participants,
+      scheduledAt: historicalPeriod.periodEnd,
+    });
+  });
+
+  it('lets either the payout or a new lesson win the same period, never both', async () => {
+    const results = await Promise.allSettled([
+      payouts().calculate({ teacherId: teacherIds[0], ...historicalPeriod }),
+      service.create({
+        enrollmentId: enrollmentIds[0],
+        teacherId: teacherIds[0],
+        studentId,
+        scheduledAt: '2020-01-31T12:00:00Z',
+      }),
+    ]);
+    expect(
+      results.filter((result) => result.status === 'fulfilled'),
+    ).toHaveLength(1);
+    expect(
+      results.find((result) => result.status === 'rejected'),
+    ).toMatchObject({ reason: { status: 409 } });
   });
 
   it('rolls back a payout when mandatory delivery persistence fails', async () => {

@@ -10,6 +10,7 @@ import { businessDayBounds } from '../../common/business-time';
 import { paginated, paginationArgs } from '../../common/pagination';
 import {
   Prisma,
+  LessonReportStatus,
   LessonStatus,
   DayOfWeek,
   TransactionType,
@@ -22,6 +23,7 @@ import { CreateLessonDto } from './dto/create-lesson.dto';
 import { UpdateLessonDto } from './dto/update-lesson.dto';
 import { GenerateLessonsDto } from './dto/generate-lessons.dto';
 import { RescheduleLessonDto } from './dto/reschedule-lesson.dto';
+import { studentLessonSelect } from './student-select';
 
 // luxon weekday: 1 = понедельник … 7 = воскресенье
 const LUXON_WEEKDAY: Record<DayOfWeek, number> = {
@@ -58,6 +60,11 @@ const lessonInclude = {
   },
 } as const;
 
+const MINUTE_MS = 60 * 1000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+// Урок может затянуться: ссылка на него остаётся у ученика и после планового конца
+const JOIN_GRACE_MS = 15 * MINUTE_MS;
+
 @Injectable()
 export class LessonsService {
   constructor(
@@ -73,6 +80,12 @@ export class LessonsService {
         dto.enrollmentId,
         dto.teacherId,
         dto.studentId,
+      );
+      await this.lockTeachers(tx, [enrollment.teacherId]);
+      await this.assertNoPayoutAt(
+        tx,
+        enrollment.teacherId,
+        new Date(dto.scheduledAt),
       );
       const lesson = await tx.lesson.create({
         data: {
@@ -212,8 +225,30 @@ export class LessonsService {
 
       if (!filtered.length) return { count: 0 };
 
+      const teacherIds = [...new Set(filtered.map((l) => l.teacherId))];
+      await this.lockTeachers(tx, teacherIds);
+      const payouts = await tx.payout.findMany({
+        where: {
+          teacherId: { in: teacherIds },
+          periodStart: { lte: dateTo },
+          periodEnd: { gt: dateFrom },
+        },
+        select: { teacherId: true, periodStart: true, periodEnd: true },
+      });
+      const allowed = filtered.filter(
+        (l) =>
+          !payouts.some(
+            (p) =>
+              p.teacherId === l.teacherId &&
+              p.periodStart <= l.scheduledAt &&
+              p.periodEnd > l.scheduledAt,
+          ),
+      );
+
+      if (!allowed.length) return { count: 0 };
+
       const result = await tx.lesson.createMany({
-        data: filtered,
+        data: allowed,
         skipDuplicates: true,
       });
       if (result.count) {
@@ -247,7 +282,6 @@ export class LessonsService {
     scope?: {
       teacherUserId?: string;
       studentUserId?: string;
-      hideInternalNotes?: boolean;
     },
   ) {
     let scheduledAt: { gte: Date; lte: Date };
@@ -264,18 +298,21 @@ export class LessonsService {
       ...(scope?.teacherUserId && { teacherId: scope.teacherUserId }),
       ...(scope?.studentUserId && { studentId: scope.studentUserId }),
     };
-    const [lessons, total] = await Promise.all([
-      this.prisma.lesson.findMany({
-        where,
-        include: lessonInclude,
-        orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
-        ...paginationArgs(filters),
-      }),
+    const page = {
+      where,
+      orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
+      ...paginationArgs(filters),
+    } satisfies Prisma.LessonFindManyArgs;
+    const [data, total] = await Promise.all([
+      scope?.studentUserId
+        ? this.prisma.lesson
+            .findMany({ ...page, select: studentLessonSelect })
+            .then((lessons) =>
+              lessons.map((lesson) => this.withoutDraftReport(lesson)),
+            )
+        : this.prisma.lesson.findMany({ ...page, include: lessonInclude }),
       this.prisma.lesson.count({ where }),
     ]);
-    const data = scope?.hideInternalNotes
-      ? lessons.map((lesson) => this.withoutInternalNotes(lesson))
-      : lessons;
     return paginated(data, total, filters, '/api/lessons', {
       dateFrom: filters.dateFrom,
       dateTo: filters.dateTo,
@@ -287,27 +324,58 @@ export class LessonsService {
 
   async findStudentHome(studentId: string) {
     const now = new Date();
-    const [nextLesson, latestCompletedLesson] = await Promise.all([
-      this.prisma.lesson.findFirst({
+    const scheduled = {
+      select: studentLessonSelect,
+      orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
+    } satisfies Prisma.LessonFindManyArgs;
+    // Prisma не сравнивает scheduledAt + durationMinutes с датой,
+    // поэтому конец уже начавшихся уроков проверяем в коде
+    const [started, future] = await Promise.all([
+      this.prisma.lesson.findMany({
+        ...scheduled,
+        where: {
+          studentId,
+          status: LessonStatus.SCHEDULED,
+          scheduledAt: { gte: new Date(now.getTime() - DAY_MS), lt: now },
+        },
+      }),
+      this.prisma.lesson.findMany({
+        ...scheduled,
         where: {
           studentId,
           status: LessonStatus.SCHEDULED,
           scheduledAt: { gte: now },
         },
-        include: lessonInclude,
-        orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
-      }),
-      this.prisma.lesson.findFirst({
-        where: { studentId, status: LessonStatus.COMPLETED },
-        include: lessonInclude,
-        orderBy: [{ scheduledAt: 'desc' }, { id: 'desc' }],
+        take: 4,
       }),
     ]);
+    const endedAgo = ({
+      scheduledAt,
+      durationMinutes,
+    }: (typeof started)[number]) =>
+      now.getTime() - scheduledAt.getTime() - durationMinutes * MINUTE_MS;
+    const live = started.filter((lesson) => endedAgo(lesson) < 0);
+    const lessons = [
+      ...(live.length
+        ? live
+        : started.filter((lesson) => endedAgo(lesson) < JOIN_GRACE_MS)),
+      ...future,
+    ].map((lesson) => this.withoutDraftReport(lesson));
+    const nextLesson = lessons.at(0) ?? null;
+
+    const previousLesson = await this.prisma.lesson.findFirst({
+      where: {
+        studentId,
+        status: LessonStatus.COMPLETED,
+        ...(nextLesson && { enrollmentId: nextLesson.enrollmentId }),
+      },
+      select: studentLessonSelect,
+      orderBy: [{ scheduledAt: 'desc' }, { id: 'desc' }],
+    });
     return {
-      nextLesson: nextLesson ? this.withoutInternalNotes(nextLesson) : null,
-      latestCompletedLesson: latestCompletedLesson
-        ? this.withoutInternalNotes(latestCompletedLesson)
-        : null,
+      nextLesson,
+      upcoming: lessons.slice(1, 4),
+      previousLesson: previousLesson && this.withoutDraftReport(previousLesson),
     };
   }
 
@@ -316,13 +384,17 @@ export class LessonsService {
     scope?: {
       teacherUserId?: string;
       studentUserId?: string;
-      hideInternalNotes?: boolean;
     },
   ) {
-    const lesson = await this.prisma.lesson.findUnique({
-      where: { id },
-      include: lessonInclude,
-    });
+    const lesson = scope?.studentUserId
+      ? await this.prisma.lesson.findUnique({
+          where: { id },
+          select: studentLessonSelect,
+        })
+      : await this.prisma.lesson.findUnique({
+          where: { id },
+          include: lessonInclude,
+        });
     if (!lesson) throw new NotFoundException('Lesson not found');
 
     if (scope?.teacherUserId && lesson.teacherId !== scope.teacherUserId) {
@@ -332,19 +404,16 @@ export class LessonsService {
       throw new ForbiddenException('You do not have access to this lesson');
     }
 
-    return scope?.hideInternalNotes
-      ? this.withoutInternalNotes(lesson)
-      : lesson;
+    return scope?.studentUserId ? this.withoutDraftReport(lesson) : lesson;
   }
 
-  private withoutInternalNotes<
-    T extends { report: { extraNotes: string | null } | null },
+  // Prisma не умеет фильтровать связь «к одному» внутри select
+  private withoutDraftReport<
+    T extends { report: { status: LessonReportStatus } | null },
   >(lesson: T): T {
-    if (!lesson.report) return lesson;
-    return {
-      ...lesson,
-      report: { ...lesson.report, extraNotes: null },
-    };
+    return lesson.report?.status === LessonReportStatus.DRAFT
+      ? { ...lesson, report: null }
+      : lesson;
   }
 
   async complete(id: string) {
@@ -511,9 +580,11 @@ export class LessonsService {
     id: string,
     dto: RescheduleLessonDto,
   ) {
+    await this.lockLessonTeacher(tx, id);
     await this.lockScheduledLesson(tx, id, 'reschedule');
     const lesson = await tx.lesson.findUnique({ where: { id } });
     if (!lesson) throw new NotFoundException('Lesson not found');
+    await this.assertNoPayoutAt(tx, lesson.teacherId, new Date(dto.newDate));
 
     // Create new lesson at the proposed date
     const newLesson = await tx.lesson.create({
@@ -549,8 +620,15 @@ export class LessonsService {
 
   async update(id: string, dto: UpdateLessonDto) {
     return this.prisma.$transaction(async (tx) => {
+      if (dto.scheduledAt !== undefined) await this.lockLessonTeacher(tx, id);
       await this.lockScheduledLesson(tx, id, 'update');
       const before = await tx.lesson.findUniqueOrThrow({ where: { id } });
+      if (dto.scheduledAt !== undefined) {
+        const scheduledAt = new Date(dto.scheduledAt);
+        if (scheduledAt.getTime() !== before.scheduledAt.getTime()) {
+          await this.assertNoPayoutAt(tx, before.teacherId, scheduledAt);
+        }
+      }
       const data = {
         ...(dto.scheduledAt !== undefined && {
           scheduledAt: new Date(dto.scheduledAt),
@@ -667,6 +745,50 @@ export class LessonsService {
       );
     }
     return enrollment;
+  }
+
+  /** Serializes with payout calculation. Must run before any lesson row is locked. */
+  private async lockTeachers(
+    tx: Prisma.TransactionClient,
+    teacherIds: string[],
+  ) {
+    await tx.$queryRaw(Prisma.sql`
+      SELECT "userId" FROM "teacher_profiles"
+      WHERE "userId" IN (${Prisma.join(teacherIds)})
+      ORDER BY "userId" FOR SHARE
+    `);
+  }
+
+  private async lockLessonTeacher(
+    tx: Prisma.TransactionClient,
+    lessonId: string,
+  ) {
+    const lesson = await tx.lesson.findUnique({
+      where: { id: lessonId },
+      select: { teacherId: true },
+    });
+    if (!lesson) throw new NotFoundException('Lesson not found');
+    await this.lockTeachers(tx, [lesson.teacherId]);
+  }
+
+  private async assertNoPayoutAt(
+    tx: Prisma.TransactionClient,
+    teacherId: string,
+    scheduledAt: Date,
+  ) {
+    const payout = await tx.payout.findFirst({
+      where: {
+        teacherId,
+        periodStart: { lte: scheduledAt },
+        periodEnd: { gt: scheduledAt },
+      },
+      select: { id: true },
+    });
+    if (payout) {
+      throw new ConflictException(
+        'Payout already exists for the period of this lesson date',
+      );
+    }
   }
 
   private async lockScheduledLesson(

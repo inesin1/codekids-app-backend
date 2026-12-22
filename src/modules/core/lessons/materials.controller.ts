@@ -63,7 +63,11 @@ export class MaterialsController {
     @Param('id') id: string,
   ) {
     await this.lessonsService.assertUserCanView(lessonId, req.user!);
-    const material = await this.materialsService.findFile(id, lessonId);
+    const material = await this.materialsService.findFile(
+      id,
+      lessonId,
+      this.isStudentOnly(req.user!),
+    );
     return new StreamableFile(Buffer.from(material.fileData), {
       type: material.fileType ?? 'application/octet-stream',
       disposition: `attachment; filename*=UTF-8''${encodeURIComponent(material.title)}`,
@@ -77,7 +81,10 @@ export class MaterialsController {
     @Param('lessonId') lessonId: string,
   ) {
     await this.lessonsService.assertUserCanView(lessonId, req.user!);
-    return this.materialsService.findByLessonId(lessonId);
+    return this.materialsService.findByLessonId(
+      lessonId,
+      this.isStudentOnly(req.user!),
+    );
   }
 
   @Roles(Role.ADMIN, Role.MANAGER, Role.TEACHER)
@@ -93,6 +100,10 @@ export class MaterialsController {
 
   private isStaff(user: { roles: Role[] }) {
     return user.roles.includes(Role.ADMIN) || user.roles.includes(Role.MANAGER);
+  }
+
+  private isStudentOnly(user: { roles: Role[] }) {
+    return !this.isStaff(user) && !user.roles.includes(Role.TEACHER);
   }
 
   private async assertAccess(

@@ -327,6 +327,20 @@ export class PayoutsService {
       );
     }
 
+    const unfinished = await tx.lesson.findFirst({
+      where: {
+        teacherId,
+        status: LessonStatus.SCHEDULED,
+        scheduledAt: { gte: periodStart, lt: periodEnd },
+      },
+      select: { id: true },
+    });
+    if (unfinished) {
+      throw new ConflictException(
+        'Period has scheduled lessons that are not completed or canceled',
+      );
+    }
+
     const lessons = await tx.lesson.findMany({
       where: {
         teacherId,

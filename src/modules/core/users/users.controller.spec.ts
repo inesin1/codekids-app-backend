@@ -54,10 +54,31 @@ describe('UsersController.getAvatar', () => {
     expect(findAvatar).toHaveBeenCalledWith('student-1');
   });
 
+  it('allows a student to load the photo of their teacher', async () => {
+    const findAvatar = jest.fn().mockResolvedValue({
+      mimeType: 'image/png',
+      data: Buffer.from([1, 2, 3]),
+    });
+    const hasTaught = jest.fn().mockResolvedValue(true);
+    const controller = new UsersController({
+      findAvatar,
+      hasTaught,
+    } as unknown as UsersService);
+
+    await controller.getAvatar(
+      { user: { id: 'student-1', roles: [Role.STUDENT] } } as never,
+      'teacher-1',
+    );
+
+    expect(hasTaught).toHaveBeenCalledWith('teacher-1', 'student-1');
+    expect(findAvatar).toHaveBeenCalledWith('teacher-1');
+  });
+
   it('rejects access to another user before loading the image', async () => {
     const findAvatar = jest.fn();
     const controller = new UsersController({
       findAvatar,
+      hasTaught: jest.fn().mockResolvedValue(false),
     } as unknown as UsersService);
 
     await expect(

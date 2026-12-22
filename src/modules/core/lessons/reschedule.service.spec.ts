@@ -11,6 +11,7 @@ import { TelegramNotifier } from '../../common/telegram/telegram.notifier';
 import { TelegramService } from '../../common/telegram/telegram.service';
 import { LessonsService } from './lessons.service';
 import { RescheduleService } from './reschedule.service';
+import { studentRescheduleRequestSelect } from './student-select';
 
 const TEACHER = { id: 'teacher', roles: [Role.TEACHER] };
 const STUDENT = { id: 'student', roles: [Role.STUDENT] };
@@ -51,7 +52,11 @@ describe('RescheduleService.approve', () => {
   let audit: { record: jest.Mock };
   let prisma: {
     lesson: { findUnique: jest.Mock };
-    rescheduleRequest: { findUnique: jest.Mock; findMany: jest.Mock };
+    rescheduleRequest: {
+      findUnique: jest.Mock;
+      findMany: jest.Mock;
+      count: jest.Mock;
+    };
     user: { findMany: jest.Mock };
     $transaction: jest.Mock;
   };
@@ -79,7 +84,11 @@ describe('RescheduleService.approve', () => {
     };
     prisma = {
       lesson: { findUnique: jest.fn() },
-      rescheduleRequest: { findUnique: jest.fn(), findMany: jest.fn() },
+      rescheduleRequest: {
+        findUnique: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
+      },
       user: { findMany: jest.fn() },
       $transaction: jest.fn((cb: (t: typeof tx) => unknown) => cb(tx)),
     };
@@ -166,6 +175,70 @@ describe('RescheduleService.approve', () => {
     ).rejects.toThrow(ForbiddenException);
     expect(tx.lesson.updateMany).not.toHaveBeenCalled();
     expect(tx.rescheduleRequest.create).not.toHaveBeenCalled();
+  });
+
+  describe('response fields by actor', () => {
+    const queryArgs = async (actor: { id: string; roles: Role[] }) => {
+      const createdById = actor.id === TEACHER.id ? STUDENT.id : TEACHER.id;
+      prisma.rescheduleRequest.findUnique.mockResolvedValue(
+        makeRequest(createdById),
+      );
+      await service.findAll({ page: 1, limit: 20 }, actor);
+      await service.approve('rr1', actor);
+      await service.reject('rr1', actor);
+      const calls = [
+        prisma.rescheduleRequest.findMany,
+        tx.rescheduleRequest.findUniqueOrThrow,
+      ].flatMap((query) => query.mock.calls as [object][]);
+      return calls.map(([args]) => args);
+    };
+    const createArgs = async (actor: { id: string; roles: Role[] }) => {
+      tx.lesson.findUnique.mockResolvedValue({
+        status: LessonStatus.SCHEDULED,
+        teacherId: TEACHER.id,
+        studentId: STUDENT.id,
+      });
+      await service.createRequest('l1', actor, {
+        type: RescheduleRequestType.CANCEL,
+      });
+      const [[args]] = tx.rescheduleRequest.create.mock.calls as [[object]];
+      return args;
+    };
+
+    it('reads only student-visible fields for a student', async () => {
+      const queries = [
+        ...(await queryArgs(STUDENT)),
+        await createArgs(STUDENT),
+      ];
+
+      expect(queries).toHaveLength(4);
+      for (const args of queries) {
+        expect(args).toHaveProperty('select', studentRescheduleRequestSelect);
+        expect(args).not.toHaveProperty('include');
+      }
+    });
+
+    it.each([
+      ['a teacher', TEACHER],
+      ['a manager', MANAGER],
+    ])('reads full requests for %s', async (_, actor) => {
+      const queries = await queryArgs(actor);
+      if (actor === TEACHER) queries.push(await createArgs(actor));
+
+      for (const args of queries) {
+        expect(args).toHaveProperty('include.lesson', true);
+        expect(args).not.toHaveProperty('select');
+      }
+    });
+
+    it('limits a teacher who is the student of the requested lesson', async () => {
+      const args = await createArgs({
+        id: STUDENT.id,
+        roles: [Role.TEACHER, Role.STUDENT],
+      });
+
+      expect(args).toHaveProperty('select', studentRescheduleRequestSelect);
+    });
   });
 
   it('chooses the student linked to the request when a Telegram ID is shared', async () => {
