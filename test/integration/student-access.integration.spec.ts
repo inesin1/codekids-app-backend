@@ -12,7 +12,7 @@ import { AuthService } from '../../src/modules/common/auth/auth.service';
 import { JwtAuthGuard } from '../../src/modules/common/auth/guards/auth.guard';
 import { JwtService } from '@nestjs/jwt';
 import { Reflector } from '@nestjs/core';
-import { ExecutionContext } from '@nestjs/common';
+import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { TelegramNotifier } from '../../src/modules/common/telegram/telegram.notifier';
 import { TelegramService } from '../../src/modules/common/telegram/telegram.service';
 import { AuditService } from '../../src/modules/common/audit/audit.service';
@@ -257,6 +257,37 @@ describe('student-owned portal resources with PostgreSQL', () => {
 
   afterAll(async () => {
     await prisma.$disconnect();
+  });
+
+  it('shows a teacher photo only to the students of that teacher', async () => {
+    const photo = { mimeType: 'image/png', data: Buffer.from('photo') };
+    await prisma.userAvatar.createMany({
+      data: [teacherId, managerId, secondStudentId].map((userId) => ({
+        userId,
+        ...photo,
+      })),
+    });
+    const controller = new UsersController(
+      new UsersService(prisma, audit as unknown as AuditService),
+    );
+    const load = (actorId: string, role: Role, userId: string) =>
+      controller.getAvatar(
+        { user: { id: actorId, roles: [role] } } as never,
+        userId,
+      );
+
+    await expect(
+      load(firstStudentId, Role.STUDENT, teacherId),
+    ).resolves.toBeDefined();
+    // managerId тоже преподаватель, но уроков с этим учеником у него нет
+    for (const userId of [managerId, secondStudentId]) {
+      await expect(
+        load(firstStudentId, Role.STUDENT, userId),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    }
+    await expect(
+      load(teacherId, Role.TEACHER, secondStudentId),
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('keeps repeated contacts and Telegram IDs independent and scopes lessons, reports, files, balances, and requests to each student', async () => {

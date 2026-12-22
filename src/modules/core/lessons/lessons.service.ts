@@ -62,6 +62,8 @@ const lessonInclude = {
 
 const MINUTE_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
+// Урок может затянуться: ссылка на него остаётся у ученика и после планового конца
+const JOIN_GRACE_MS = 15 * MINUTE_MS;
 
 @Injectable()
 export class LessonsService {
@@ -347,11 +349,16 @@ export class LessonsService {
         take: 4,
       }),
     ]);
+    const endedAgo = ({
+      scheduledAt,
+      durationMinutes,
+    }: (typeof started)[number]) =>
+      now.getTime() - scheduledAt.getTime() - durationMinutes * MINUTE_MS;
+    const live = started.filter((lesson) => endedAgo(lesson) < 0);
     const lessons = [
-      ...started.filter(
-        ({ scheduledAt, durationMinutes }) =>
-          scheduledAt.getTime() + durationMinutes * MINUTE_MS > now.getTime(),
-      ),
+      ...(live.length
+        ? live
+        : started.filter((lesson) => endedAgo(lesson) < JOIN_GRACE_MS)),
       ...future,
     ].map((lesson) => this.withoutDraftReport(lesson));
     const nextLesson = lessons.at(0) ?? null;

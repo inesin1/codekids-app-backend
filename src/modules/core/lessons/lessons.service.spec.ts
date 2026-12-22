@@ -370,12 +370,36 @@ describe('LessonsService', () => {
       expect(home.upcoming).toEqual([]);
     });
 
-    it('treats a lesson ending right now as ended', async () => {
-      arrangeScheduled(lessonAt('ended', '2026-12-22T13:00:00.000Z'));
+    it('keeps a lesson for 15 minutes after its planned end', async () => {
+      arrangeScheduled(
+        lessonAt('overrun', '2026-12-22T12:46:00.000Z'),
+        lessonAt('later', '2026-12-22T16:00:00.000Z'),
+      );
+
+      const home = await service.findStudentHome('s1');
+
+      expect(home.nextLesson?.id).toBe('overrun');
+      expect(home.upcoming.map(({ id }) => id)).toEqual(['later']);
+    });
+
+    it('drops a lesson exactly 15 minutes after its planned end', async () => {
+      arrangeScheduled(lessonAt('ended', '2026-12-22T12:45:00.000Z'));
 
       const home = await service.findStudentHome('s1');
 
       expect(home.nextLesson).toBeNull();
+    });
+
+    it('prefers a lesson in progress over one past its planned end', async () => {
+      arrangeScheduled(
+        lessonAt('overrun', '2026-12-22T12:50:00.000Z'),
+        lessonAt('live', '2026-12-22T13:55:00.000Z'),
+      );
+
+      const home = await service.findStudentHome('s1');
+
+      expect(home.nextLesson?.id).toBe('live');
+      expect(home.upcoming).toEqual([]);
     });
 
     it('returns up to three upcoming lessons after the next one', async () => {
