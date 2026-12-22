@@ -17,6 +17,7 @@ tags:
   - name: Enrollments
   - name: Lessons
   - name: Coins
+  - name: Shop
   - name: Schedule Templates
   - name: Reports
   - name: Materials
@@ -1419,6 +1420,139 @@ paths:
           description: Student not found
         '409':
           description: Not enough coins
+
+  /shop/catalog:
+    get:
+      tags: [Shop]
+      summary: Products available to a student
+      description: 'Roles: STUDENT. Active products that have a price or are announced as coming soon.'
+      responses:
+        '200':
+          description: Products ordered by creation time
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ShopCatalogItem' }
+
+  /shop/products:
+    get:
+      tags: [Shop]
+      summary: List all products
+      description: 'Roles: ADMIN, MANAGER'
+      responses:
+        '200':
+          description: Products ordered by creation time
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ShopProduct' }
+    post:
+      tags: [Shop]
+      summary: Create a product
+      description: 'Roles: ADMIN, MANAGER'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProductDto'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShopProduct'
+        '400':
+          description: Invalid fields
+
+  /shop/products/{id}:
+    patch:
+      tags: [Shop]
+      summary: Update a product
+      description: 'Roles: ADMIN, MANAGER. A null price makes the product unorderable.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProductDto'
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShopProduct'
+        '400':
+          description: Invalid fields
+        '404':
+          description: Product not found
+
+  /shop/products/{id}/image:
+    post:
+      tags: [Shop]
+      summary: Upload a product image
+      description: 'Roles: ADMIN, MANAGER. Maximum file size: 5 MB. Supported formats: JPEG, PNG, WebP.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Uploaded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [imageUrl]
+                properties:
+                  imageUrl: { type: string }
+        '400':
+          description: Missing file or unsupported image format
+        '404':
+          description: Product not found
+        '413':
+          description: File is larger than 5 MB
+    get:
+      tags: [Shop]
+      summary: Get a product image
+      description: 'Roles: ADMIN, MANAGER, STUDENT'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Image bytes
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '403':
+          description: Access denied
+        '404':
+          description: Image not found
 
   /audit-logs:
     get:
@@ -3146,6 +3280,65 @@ components:
             data:
               type: array
               items: { $ref: '#/components/schemas/CoinEntry' }
+
+    ShopCountry:
+      type: string
+      enum: [RU, BY, KZ]
+
+    ShopCatalogItem:
+      type: object
+      required:
+        [id, name, description, price, countries, isComingSoon, imageUrl]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        price: { type: integer, nullable: true, description: Price in coins. }
+        countries:
+          type: array
+          description: Empty when no delivery is needed.
+          items: { $ref: '#/components/schemas/ShopCountry' }
+        isComingSoon: { type: boolean }
+        imageUrl: { type: string, nullable: true }
+
+    ShopProduct:
+      allOf:
+        - $ref: '#/components/schemas/ShopCatalogItem'
+        - type: object
+          required: [type, isActive, createdAt, updatedAt]
+          properties:
+            type: { type: string, enum: [GENERAL, FREE_LESSON] }
+            isActive: { type: boolean }
+            createdAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
+
+    CreateProductDto:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 500, nullable: true }
+        price: { type: integer, minimum: 1, maximum: 100000, nullable: true }
+        countries:
+          type: array
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/ShopCountry' }
+        isComingSoon: { type: boolean }
+        isActive: { type: boolean }
+
+    UpdateProductDto:
+      type: object
+      description: Any subset of CreateProductDto fields.
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 500, nullable: true }
+        price: { type: integer, minimum: 1, maximum: 100000, nullable: true }
+        countries:
+          type: array
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/ShopCountry' }
+        isComingSoon: { type: boolean }
+        isActive: { type: boolean }
 
     # ── Shared ────────────────────────────────────────────────────────────────
     ProfileWithUser:

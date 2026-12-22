@@ -20,6 +20,7 @@ import * as bcrypt from 'bcrypt';
 import { randomUUID } from 'crypto';
 import { ContactDto } from './dto/contact.dto';
 import { paginated, paginationArgs } from '../../common/pagination';
+import { imageMimeType } from '../../common/validation/image-mime-type';
 
 @Injectable()
 export class UsersService {
@@ -386,7 +387,7 @@ export class UsersService {
   }
 
   async uploadAvatar(userId: string, data: Uint8Array<ArrayBuffer>) {
-    const mimeType = UsersService.avatarMimeType(data);
+    const mimeType = imageMimeType(data);
     if (!mimeType) {
       throw new BadRequestException(
         'Only JPEG, PNG, and WebP images are supported',
@@ -435,16 +436,6 @@ export class UsersService {
     });
     if (!avatar) throw new NotFoundException('Avatar not found');
     return avatar;
-  }
-
-  private static avatarMimeType(data: Uint8Array) {
-    const header = String.fromCharCode(...data.subarray(0, 12));
-    if (header.startsWith('\x89PNG\r\n\x1a\n')) return 'image/png';
-    if (header.startsWith('\xff\xd8\xff')) return 'image/jpeg';
-    if (header.slice(0, 4) === 'RIFF' && header.slice(8) === 'WEBP') {
-      return 'image/webp';
-    }
-    return null;
   }
 
   findByLogin(login: string) {
