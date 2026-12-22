@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import {
   LessonReportStatus,
   LessonStatus,
@@ -42,6 +42,7 @@ describe('LessonsService', () => {
       findMany: jest.Mock;
       findFirst: jest.Mock;
     };
+    payout: { findFirst: jest.Mock; findMany: jest.Mock };
     enrollment: { findUniqueOrThrow: jest.Mock };
     studentProfile: {
       findUniqueOrThrow: jest.Mock;
@@ -76,6 +77,10 @@ describe('LessonsService', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         create: jest.fn().mockResolvedValue({ id: 'l2' }),
         createMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      payout: {
+        findFirst: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue([]),
       },
       enrollment: {
@@ -475,6 +480,43 @@ describe('LessonsService', () => {
       scheduledLesson.scheduledAt,
       tx,
     );
+  });
+
+  it('locks the teacher before the lesson and refuses to move it into a paid period', async () => {
+    tx.lesson.findUnique.mockResolvedValue(scheduledLesson);
+    tx.lesson.findUniqueOrThrow.mockResolvedValue(scheduledLesson);
+    tx.payout.findFirst.mockResolvedValue({ id: 'p1' });
+    const scheduledAt = '2026-09-15T10:00:00.000Z';
+
+    await expect(service.update('l1', { scheduledAt })).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+
+    expect(tx.payout.findFirst).toHaveBeenCalledWith({
+      where: {
+        teacherId: 't1',
+        periodStart: { lte: new Date(scheduledAt) },
+        periodEnd: { gt: new Date(scheduledAt) },
+      },
+      select: { id: true },
+    });
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      tx.lesson.updateMany.mock.invocationCallOrder[0],
+    );
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('allows other edits of a lesson that already sits in a paid period', async () => {
+    tx.lesson.findUnique.mockResolvedValue(scheduledLesson);
+    tx.lesson.findUniqueOrThrow.mockResolvedValue(scheduledLesson);
+    tx.payout.findFirst.mockResolvedValue({ id: 'p1' });
+
+    await expect(
+      service.update('l1', {
+        scheduledAt: scheduledLesson.scheduledAt.toISOString(),
+        durationMinutes: 45,
+      }),
+    ).resolves.toBeDefined();
   });
 
   it('refuses updates after completion', async () => {

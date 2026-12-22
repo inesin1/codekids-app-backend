@@ -596,7 +596,7 @@ paths:
     post:
       tags: [Lessons]
       summary: Generate lessons for a date range
-      description: 'Roles: ADMIN, MANAGER. When templateIds is omitted, all active templates are considered.'
+      description: 'Roles: ADMIN, MANAGER. When templateIds is omitted, all active templates are considered. Dates covered by an existing teacher payout are skipped.'
       requestBody:
         required: true
         content:
@@ -663,6 +663,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Lesson'
+        '409':
+          description: The teacher already has a payout covering the lesson date
 
     get:
       tags: [Lessons]
@@ -755,6 +757,8 @@ paths:
                 $ref: '#/components/schemas/Lesson'
         '400':
           description: Lesson is not in SCHEDULED status or the URL is invalid
+        '409':
+          description: The teacher already has a payout covering the lesson date
 
   /lessons/{id}/complete:
     post:
@@ -813,6 +817,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Lesson'
+        '409':
+          description: The teacher already has a payout covering the lesson date
 
   # ── Schedule Templates ─────────────────────────────────────────────────────
   /schedule-templates:
@@ -1129,6 +1135,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RescheduleRequest'
+        '409':
+          description: The teacher already has a payout covering the lesson date
 
   /reschedule-requests/{id}/reject:
     post:
@@ -1167,7 +1175,7 @@ paths:
         '400':
           description: Period is invalid or has not closed
         '409':
-          description: An overlapping payout exists or a lesson bonus window is still open
+          description: An overlapping payout exists, the period has SCHEDULED lessons, or a lesson bonus window is still open
 
   /payouts/calculate:
     post:
@@ -1190,13 +1198,13 @@ paths:
         '400':
           description: Period is invalid or has not closed
         '409':
-          description: Payout overlaps, preview data changed, or a lesson bonus window is still open
+          description: Payout overlaps, the period has SCHEDULED lessons, preview data changed, or a lesson bonus window is still open
 
   /payouts/calculate-all:
     post:
       tags: [Payouts]
       summary: Calculate payouts for all teachers
-      description: 'Roles: ADMIN, MANAGER. Skips teachers with existing payouts for the period.'
+      description: 'Roles: ADMIN, MANAGER. Skips teachers with overlapping payouts, SCHEDULED lessons in the period, or open bonus windows.'
       requestBody:
         required: true
         content:
@@ -1220,7 +1228,7 @@ paths:
                     type: array
                     items:
                       type: string
-                    description: Teacher IDs skipped (overlap)
+                    description: Teacher IDs skipped (overlap, SCHEDULED lessons, or open bonus window)
 
   /payouts:
     get:

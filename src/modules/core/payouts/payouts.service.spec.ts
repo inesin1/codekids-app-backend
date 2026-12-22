@@ -17,7 +17,7 @@ type TxMock = {
     findUnique: jest.Mock;
     updateMany: jest.Mock;
   };
-  lesson: { findMany: jest.Mock };
+  lesson: { findFirst: jest.Mock; findMany: jest.Mock };
 };
 
 describe('PayoutsService.calculate', () => {
@@ -44,7 +44,7 @@ describe('PayoutsService.calculate', () => {
         findUnique: jest.fn(),
         updateMany: jest.fn(),
       },
-      lesson: { findMany: jest.fn() },
+      lesson: { findFirst: jest.fn(), findMany: jest.fn() },
     };
     audit = { record: jest.fn().mockResolvedValue(undefined) };
     notifier = { payoutChanged: jest.fn().mockResolvedValue(undefined) };
@@ -61,6 +61,7 @@ describe('PayoutsService.calculate', () => {
       { get: () => '24' } as never,
     );
     tx.payout.findFirst.mockResolvedValue(null);
+    tx.lesson.findFirst.mockResolvedValue(null);
     tx.lesson.findMany.mockResolvedValue([]);
     tx.payout.create.mockImplementation(({ data }: { data: object }) =>
       Promise.resolve({ id: 'p1', ...data }),
@@ -205,6 +206,30 @@ describe('PayoutsService.calculate', () => {
     expect(notifier.payoutChanged).not.toHaveBeenCalled();
   });
 
+  it('rejects preview and payout while the period has unfinished lessons', async () => {
+    tx.lesson.findFirst.mockResolvedValue({ id: 'l1' });
+
+    await expect(service.preview(dto)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    await expect(service.calculate(dto)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+
+    expect(tx.lesson.findFirst).toHaveBeenCalledWith({
+      where: {
+        teacherId: dto.teacherId,
+        status: 'SCHEDULED',
+        scheduledAt: {
+          gte: new Date(dto.periodStart),
+          lt: new Date(dto.periodEnd),
+        },
+      },
+      select: { id: true },
+    });
+    expect(tx.payout.create).not.toHaveBeenCalled();
+  });
+
   it('rejects overlapping periods after locking the teacher', async () => {
     tx.payout.findFirst.mockResolvedValue({ id: 'existing' });
 
@@ -293,7 +318,7 @@ describe('PayoutsService.markPaid', () => {
         findUnique: jest.fn(),
         updateMany: jest.fn(),
       },
-      lesson: { findMany: jest.fn() },
+      lesson: { findFirst: jest.fn(), findMany: jest.fn() },
     };
     audit = { record: jest.fn().mockResolvedValue(undefined) };
     notifier = { payoutChanged: jest.fn().mockResolvedValue(undefined) };

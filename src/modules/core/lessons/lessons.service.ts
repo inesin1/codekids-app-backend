@@ -76,6 +76,12 @@ export class LessonsService {
         dto.teacherId,
         dto.studentId,
       );
+      await this.lockTeachers(tx, [enrollment.teacherId]);
+      await this.assertNoPayoutAt(
+        tx,
+        enrollment.teacherId,
+        new Date(dto.scheduledAt),
+      );
       const lesson = await tx.lesson.create({
         data: {
           enrollmentId: enrollment.id,
@@ -214,8 +220,30 @@ export class LessonsService {
 
       if (!filtered.length) return { count: 0 };
 
+      const teacherIds = [...new Set(filtered.map((l) => l.teacherId))];
+      await this.lockTeachers(tx, teacherIds);
+      const payouts = await tx.payout.findMany({
+        where: {
+          teacherId: { in: teacherIds },
+          periodStart: { lte: dateTo },
+          periodEnd: { gt: dateFrom },
+        },
+        select: { teacherId: true, periodStart: true, periodEnd: true },
+      });
+      const allowed = filtered.filter(
+        (l) =>
+          !payouts.some(
+            (p) =>
+              p.teacherId === l.teacherId &&
+              p.periodStart <= l.scheduledAt &&
+              p.periodEnd > l.scheduledAt,
+          ),
+      );
+
+      if (!allowed.length) return { count: 0 };
+
       const result = await tx.lesson.createMany({
-        data: filtered,
+        data: allowed,
         skipDuplicates: true,
       });
       if (result.count) {
@@ -515,9 +543,11 @@ export class LessonsService {
     id: string,
     dto: RescheduleLessonDto,
   ) {
+    await this.lockLessonTeacher(tx, id);
     await this.lockScheduledLesson(tx, id, 'reschedule');
     const lesson = await tx.lesson.findUnique({ where: { id } });
     if (!lesson) throw new NotFoundException('Lesson not found');
+    await this.assertNoPayoutAt(tx, lesson.teacherId, new Date(dto.newDate));
 
     // Create new lesson at the proposed date
     const newLesson = await tx.lesson.create({
@@ -553,8 +583,15 @@ export class LessonsService {
 
   async update(id: string, dto: UpdateLessonDto) {
     return this.prisma.$transaction(async (tx) => {
+      if (dto.scheduledAt !== undefined) await this.lockLessonTeacher(tx, id);
       await this.lockScheduledLesson(tx, id, 'update');
       const before = await tx.lesson.findUniqueOrThrow({ where: { id } });
+      if (dto.scheduledAt !== undefined) {
+        const scheduledAt = new Date(dto.scheduledAt);
+        if (scheduledAt.getTime() !== before.scheduledAt.getTime()) {
+          await this.assertNoPayoutAt(tx, before.teacherId, scheduledAt);
+        }
+      }
       const data = {
         ...(dto.scheduledAt !== undefined && {
           scheduledAt: new Date(dto.scheduledAt),
@@ -671,6 +708,50 @@ export class LessonsService {
       );
     }
     return enrollment;
+  }
+
+  /** Serializes with payout calculation. Must run before any lesson row is locked. */
+  private async lockTeachers(
+    tx: Prisma.TransactionClient,
+    teacherIds: string[],
+  ) {
+    await tx.$queryRaw(Prisma.sql`
+      SELECT "userId" FROM "teacher_profiles"
+      WHERE "userId" IN (${Prisma.join(teacherIds)})
+      ORDER BY "userId" FOR SHARE
+    `);
+  }
+
+  private async lockLessonTeacher(
+    tx: Prisma.TransactionClient,
+    lessonId: string,
+  ) {
+    const lesson = await tx.lesson.findUnique({
+      where: { id: lessonId },
+      select: { teacherId: true },
+    });
+    if (!lesson) throw new NotFoundException('Lesson not found');
+    await this.lockTeachers(tx, [lesson.teacherId]);
+  }
+
+  private async assertNoPayoutAt(
+    tx: Prisma.TransactionClient,
+    teacherId: string,
+    scheduledAt: Date,
+  ) {
+    const payout = await tx.payout.findFirst({
+      where: {
+        teacherId,
+        periodStart: { lte: scheduledAt },
+        periodEnd: { gt: scheduledAt },
+      },
+      select: { id: true },
+    });
+    if (payout) {
+      throw new ConflictException(
+        'Payout already exists for the period of this lesson date',
+      );
+    }
   }
 
   private async lockScheduledLesson(
