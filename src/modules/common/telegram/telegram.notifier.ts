@@ -10,6 +10,7 @@ import {
   Prisma,
   RescheduleRequestStatus,
   RescheduleRequestType,
+  ShopOrderStatus,
   TelegramRecipientKind,
 } from '../../../generated/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -68,6 +69,15 @@ const BIRTHDAY_REMINDERS = [
     title: '🎉 <b>Сегодня день рождения</b>',
   },
 ] as const;
+
+const SHOP_ORDER_STATUSES = {
+  [ShopOrderStatus.NEW]: '⏳ Новый: свяжись с учеником или родителями',
+  [ShopOrderStatus.CONFIRMED]: '☎️ Подтверждён',
+  [ShopOrderStatus.FULFILLED]: '✅ Выдан',
+  [ShopOrderStatus.CANCELED]: '🚫 Отменён, коины вернулись',
+};
+
+const SHOP_COUNTRIES = { RU: 'Россия', BY: 'Беларусь', KZ: 'Казахстан' };
 
 type LessonHeader = {
   scheduledAt: Date;
@@ -495,6 +505,63 @@ export class TelegramNotifier {
         },
         db,
       );
+    });
+  }
+
+  /** Создает или обновляет личные сообщения сотрудникам о заказе в магазине. */
+  async shopOrderChanged(
+    orderId: string,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
+    return this.persist('shopOrderChanged', db, async () => {
+      const order = await db.shopOrder.findUniqueOrThrow({
+        where: { id: orderId },
+        select: {
+          productName: true,
+          price: true,
+          country: true,
+          status: true,
+          student: {
+            select: { user: { select: { firstName: true, lastName: true } } },
+          },
+        },
+      });
+      // одинаковый порядок блокировок получателей не даёт заказам встать в deadlock
+      const staff = await db.user.findMany({
+        where: {
+          isActive: true,
+          telegramChatId: { not: null },
+          staffRoles: { hasSome: [Role.ADMIN, Role.MANAGER] },
+        },
+        select: { id: true },
+        orderBy: { id: 'asc' },
+      });
+      const text = [
+        '🛍 <b>Заказ в магазине</b>',
+        `👤 ${fullName(order.student.user)}`,
+        `🎁 ${esc(order.productName)} · ${order.price} коинов`,
+        ...(order.country ? [`🌍 ${SHOP_COUNTRIES[order.country]}`] : []),
+        '',
+        SHOP_ORDER_STATUSES[order.status],
+        ...(this.appUrl
+          ? [
+              `<a href="${esc(`${this.appUrl}/shop/orders`)}">Открыть заказы</a>`,
+            ]
+          : []),
+      ].join('\n');
+
+      for (const { id } of staff) {
+        await this.telegram.enqueue(
+          {
+            recipient: { kind: TelegramRecipientKind.USER, id },
+            occurrenceKey: 'order',
+            type: NotificationType.SHOP_ORDER,
+            entityId: orderId,
+            text,
+          },
+          db,
+        );
+      }
     });
   }
 

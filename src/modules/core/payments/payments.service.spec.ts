@@ -107,6 +107,32 @@ describe('PaymentsService.create', () => {
     expect(tx.payment.create).not.toHaveBeenCalled();
   });
 
+  it('credits a bonus to the balance without a payment', async () => {
+    await service.creditBonus(
+      tx as unknown as Prisma.TransactionClient,
+      'student-1',
+      new Prisma.Decimal('1500.00'),
+      'bonus',
+    );
+
+    expect(tx.$queryRaw).toHaveBeenCalled();
+    expect(tx.studentProfile.update).toHaveBeenCalledWith({
+      where: { userId: 'student-1' },
+      data: { balance: new Prisma.Decimal('1505.00') },
+    });
+    expect(tx.transaction.create).toHaveBeenCalledWith({
+      data: {
+        studentId: 'student-1',
+        type: 'ADJUSTMENT',
+        amount: new Prisma.Decimal('1500.00'),
+        balanceBefore: new Prisma.Decimal('5.00'),
+        balanceAfter: new Prisma.Decimal('1505.00'),
+        description: 'bonus',
+      },
+    });
+    expect(tx.payment.create).not.toHaveBeenCalled();
+  });
+
   it('lets an audit failure abort the transaction callback', async () => {
     audit.record.mockRejectedValue(new Error('audit unavailable'));
 

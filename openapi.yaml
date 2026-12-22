@@ -1843,6 +1843,147 @@ paths:
           description: Staff access required
 
 # ── Components ────────────────────────────────────────────────────────────────
+
+  /shop/orders:
+    post:
+      tags: [Shop]
+      summary: Order a product
+      description: 'Roles: STUDENT. Coins are debited immediately.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrderDto'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShopOrder'
+        '400':
+          description: Invalid fields or missing or unsupported country
+        '404':
+          description: Product not found
+        '409':
+          description: Product is unavailable, its price has changed or there are not enough coins
+    get:
+      tags: [Shop]
+      summary: List all orders
+      description: 'Roles: ADMIN, MANAGER'
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ShopOrderStatus' }
+      responses:
+        '200':
+          description: Orders, newest first
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginationEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/ShopStaffOrder' }
+
+  /shop/orders/my:
+    get:
+      tags: [Shop]
+      summary: Own orders
+      description: 'Roles: STUDENT'
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Orders, newest first
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginationEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/ShopOrder' }
+
+  /shop/orders/{id}/confirm:
+    post:
+      tags: [Shop]
+      summary: Confirm a new order
+      description: 'Roles: ADMIN, MANAGER. Moves NEW to CONFIRMED.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '201':
+          description: Updated order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShopStaffOrder'
+        '404':
+          description: Order not found
+        '409':
+          description: The current status does not allow this action
+
+  /shop/orders/{id}/fulfill:
+    post:
+      tags: [Shop]
+      summary: Fulfill a confirmed order
+      description: 'Roles: ADMIN, MANAGER. Moves CONFIRMED to FULFILLED. A free lesson credits the lesson price of the enrollment to the student balance.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enrollmentId:
+                  type: string
+                  description: Required for FREE_LESSON products.
+      responses:
+        '201':
+          description: Updated order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShopStaffOrder'
+        '400':
+          description: An active enrollment of the order student is required
+        '404':
+          description: Order not found
+        '409':
+          description: The current status does not allow this action
+
+  /shop/orders/{id}/cancel:
+    post:
+      tags: [Shop]
+      summary: Cancel an order
+      description: 'Roles: ADMIN, MANAGER. Moves NEW or CONFIRMED to CANCELED and refunds the coins.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '201':
+          description: Updated order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShopStaffOrder'
+        '404':
+          description: Order not found
+        '409':
+          description: The current status does not allow this action
+
 components:
   securitySchemes:
     BearerAuth:
@@ -3339,6 +3480,88 @@ components:
           items: { $ref: '#/components/schemas/ShopCountry' }
         isComingSoon: { type: boolean }
         isActive: { type: boolean }
+
+    ShopOrderStatus:
+      type: string
+      enum: [NEW, CONFIRMED, FULFILLED, CANCELED]
+
+    CreateOrderDto:
+      type: object
+      required: [productId, price]
+      properties:
+        productId: { type: string }
+        price:
+          type: integer
+          description: Price the student saw; the order is rejected if it has changed.
+        country: { $ref: '#/components/schemas/ShopCountry' }
+
+    ShopOrder:
+      type: object
+      required: [id, productName, price, country, status, createdAt]
+      properties:
+        id: { type: string }
+        productName: { type: string }
+        price: { type: integer, description: Price in coins at order time. }
+        country:
+          type: string
+          enum: [RU, BY, KZ]
+          nullable: true
+        status: { $ref: '#/components/schemas/ShopOrderStatus' }
+        createdAt: { type: string, format: date-time }
+
+    ShopStaffOrder:
+      allOf:
+        - $ref: '#/components/schemas/ShopOrder'
+        - type: object
+          required: [product, student]
+          properties:
+            product:
+              type: object
+              required: [type]
+              properties:
+                type: { type: string, enum: [GENERAL, FREE_LESSON] }
+            student:
+              type: object
+              required: [userId, parentName, user, enrollments]
+              properties:
+                userId: { type: string }
+                parentName: { type: string, nullable: true }
+                user:
+                  type: object
+                  required: [firstName, lastName, contacts]
+                  properties:
+                    firstName: { type: string }
+                    lastName: { type: string }
+                    contacts:
+                      type: array
+                      nullable: true
+                      items:
+                        type: object
+                        properties:
+                          id: { type: string }
+                          label: { type: string }
+                          value: { type: string }
+                enrollments:
+                  type: array
+                  description: Active enrollments only.
+                  items:
+                    type: object
+                    required: [id, lessonPrice, course, teacher]
+                    properties:
+                      id: { type: string }
+                      lessonPrice: { type: string, description: Decimal }
+                      course:
+                        type: object
+                        properties:
+                          name: { type: string }
+                      teacher:
+                        type: object
+                        properties:
+                          user:
+                            type: object
+                            properties:
+                              firstName: { type: string }
+                              lastName: { type: string }
 
     # ── Shared ────────────────────────────────────────────────────────────────
     ProfileWithUser:
