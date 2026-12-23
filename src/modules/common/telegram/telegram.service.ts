@@ -1233,9 +1233,11 @@ export class TelegramService
     `);
   }
 
+  // NO KEY: обычный FOR UPDATE конфликтует с KEY SHARE, который аудит берёт на автора
+  // через внешний ключ, и встречные транзакции встают в deadlock
   private async lockUser(tx: Prisma.TransactionClient, userId: string) {
     await tx.$queryRaw(Prisma.sql`
-      SELECT "id" FROM "users" WHERE "id" = ${userId} FOR UPDATE
+      SELECT "id" FROM "users" WHERE "id" = ${userId} FOR NO KEY UPDATE
     `);
   }
 

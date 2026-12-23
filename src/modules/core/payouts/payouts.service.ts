@@ -97,6 +97,7 @@ export class PayoutsService {
         throw e;
       }
 
+      await this.notifier.payoutChanged(payout.id, tx);
       await this.audit.record(
         {
           action: 'payout.created',
@@ -111,7 +112,6 @@ export class PayoutsService {
         },
         tx,
       );
-      await this.notifier.payoutChanged(payout.id, tx);
       return payout;
     });
   }
@@ -278,6 +278,7 @@ export class PayoutsService {
       });
       if (!paid) throw new NotFoundException('Payout not found');
 
+      await this.notifier.payoutChanged(id, tx);
       await this.audit.record(
         {
           action: 'payout.paid',
@@ -290,7 +291,6 @@ export class PayoutsService {
         },
         tx,
       );
-      await this.notifier.payoutChanged(id, tx);
       return paid;
     });
   }

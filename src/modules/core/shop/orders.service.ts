@@ -118,8 +118,6 @@ export class OrdersService {
         amount: -dto.price,
         orderId: order.id,
       });
-      // Telegram раньше аудита, здесь и в changeStatus: аудит берёт KEY SHARE на автора,
-      // а рассылки блокируют строки users получателей, и встречные транзакции встают в deadlock
       await this.notifier.shopOrderChanged(order.id, tx);
       await this.audit.record(
         {
