@@ -10,6 +10,7 @@ import { TelegramService } from '../../src/modules/common/telegram/telegram.serv
 import { CoinsService } from '../../src/modules/core/coins/coins.service';
 import { LessonsService } from '../../src/modules/core/lessons/lessons.service';
 import { PaymentsService } from '../../src/modules/core/payments/payments.service';
+import { PayoutsService } from '../../src/modules/core/payouts/payouts.service';
 import { OrdersService } from '../../src/modules/core/shop/orders.service';
 import { ProductsService } from '../../src/modules/core/shop/products.service';
 
@@ -19,6 +20,7 @@ describe('shop orders with PostgreSQL', () => {
   let audit: AuditService;
   let orders: OrdersService;
   let lessons: LessonsService;
+  let payouts: PayoutsService;
   let studentId: string;
   let teacherId: string;
   let managerIds: string[];
@@ -54,6 +56,7 @@ describe('shop orders with PostgreSQL', () => {
       notifier,
     );
     lessons = new LessonsService(prisma, audit, notifier);
+    payouts = new PayoutsService(prisma, audit, notifier, config);
   });
 
   beforeEach(async () => {
@@ -91,8 +94,13 @@ describe('shop orders with PostgreSQL', () => {
       select: { id: true },
     });
     const orderIds = orderRows.map(({ id }) => id);
+    const payoutRows = await prisma.payout.findMany({
+      where: { teacherId: { in: managerIds } },
+      select: { id: true },
+    });
+    const payoutIds = payoutRows.map(({ id }) => id);
     await prisma.telegramNotification.deleteMany({
-      where: { entityId: { in: orderIds } },
+      where: { entityId: { in: [...orderIds, ...payoutIds] } },
     });
     const lessonRows = await prisma.lesson.findMany({
       where: { studentId },
@@ -100,9 +108,12 @@ describe('shop orders with PostgreSQL', () => {
     });
     await prisma.auditLog.deleteMany({
       where: {
-        entityId: { in: [...orderIds, ...lessonRows.map(({ id }) => id)] },
+        entityId: {
+          in: [...orderIds, ...payoutIds, ...lessonRows.map(({ id }) => id)],
+        },
       },
     });
+    await prisma.payout.deleteMany({ where: { id: { in: payoutIds } } });
     await prisma.lesson.deleteMany({ where: { studentId } });
     await prisma.coinEntry.deleteMany({ where: { studentId } });
     await prisma.shopOrder.deleteMany({ where: { studentId } });
@@ -187,6 +198,18 @@ describe('shop orders with PostgreSQL', () => {
     } finally {
       spy.mockRestore();
     }
+  }
+
+  async function waitForBlockedQuery() {
+    for (let i = 0; i < 100; i++) {
+      const blocked = await prisma.$queryRaw<unknown[]>`
+        SELECT 1 FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'
+      `;
+      if (blocked.length) return;
+      await sleep(20);
+    }
+    throw new Error('No transaction is waiting for a lock');
   }
 
   function expectOneConflict(results: PromiseSettledResult<unknown>[]) {
@@ -339,4 +362,98 @@ describe('shop orders with PostgreSQL', () => {
       { action: 'shop_order.created' },
     ]);
   });
+
+  it.each(['payout.created', 'payout.paid'])(
+    'lets a student order while a manager records %s for a teacher on staff',
+    async (action) => {
+      await createManagers();
+      const [staffTeacherId, payoutActorId] = managerIds;
+      await prisma.teacherProfile.create({ data: { userId: staffTeacherId } });
+      const period = {
+        teacherId: staffTeacherId,
+        periodStart: '2026-01-01T00:00:00.000Z',
+        periodEnd: '2026-02-01T00:00:00.000Z',
+      };
+      const pending =
+        action === 'payout.paid'
+          ? await prisma.payout.create({
+              data: { ...period, basePay: 0, bonusPay: 0, totalPay: 0 },
+            })
+          : undefined;
+      const dto = await createProduct(50);
+
+      await overlapAfterAudit(
+        (recorded) =>
+          recorded === 'shop_order.created' ? studentId : payoutActorId,
+        () =>
+          Promise.all([
+            pending ? payouts.markPaid(pending.id) : payouts.calculate(period),
+            orders.create(studentId, dto),
+          ]),
+      );
+
+      // без автора аудит не блокирует строку users и тест ничего не проверяет
+      await expect(
+        prisma.auditLog.findMany({
+          where: { userId: { in: [studentId, payoutActorId] } },
+          select: { action: true },
+          orderBy: { action: 'asc' },
+        }),
+      ).resolves.toEqual([{ action }, { action: 'shop_order.created' }]);
+    },
+  );
+
+  it.each(['payout.created', 'payout.paid'])(
+    'lets a student order when the manager recording %s precedes the teacher on staff',
+    async (action) => {
+      await createManagers();
+      const [payoutActorId, staffTeacherId] = managerIds;
+      await prisma.teacherProfile.create({ data: { userId: staffTeacherId } });
+      const period = {
+        teacherId: staffTeacherId,
+        periodStart: '2026-01-01T00:00:00.000Z',
+        periodEnd: '2026-02-01T00:00:00.000Z',
+      };
+      const pending =
+        action === 'payout.paid'
+          ? await prisma.payout.create({
+              data: { ...period, basePay: 0, bonusPay: 0, totalPay: 0 },
+            })
+          : undefined;
+      const dto = await createProduct(50);
+
+      // заказ стартует, когда выплата уже держит препода, а её аудит ждёт, пока заказ упрётся в эту блокировку
+      let signalPayoutLocked!: () => void;
+      const payoutLocked = new Promise<void>((resolve) => {
+        signalPayoutLocked = resolve;
+      });
+      const real = new AuditService(prisma, cls);
+      const spy = jest
+        .spyOn(audit, 'record')
+        .mockImplementation(async (entry, db) => {
+          if (entry.action === action) {
+            signalPayoutLocked();
+            await waitForBlockedQuery();
+          }
+          actorId = entry.action === action ? payoutActorId : studentId;
+          await real.record(entry, db);
+        });
+      try {
+        await Promise.all([
+          pending ? payouts.markPaid(pending.id) : payouts.calculate(period),
+          payoutLocked.then(() => orders.create(studentId, dto)),
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+
+      await expect(
+        prisma.auditLog.findMany({
+          where: { userId: { in: [studentId, payoutActorId] } },
+          select: { action: true },
+          orderBy: { action: 'asc' },
+        }),
+      ).resolves.toEqual([{ action }, { action: 'shop_order.created' }]);
+    },
+  );
 });

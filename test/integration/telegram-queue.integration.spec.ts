@@ -567,13 +567,13 @@ describe('durable Telegram queue with PostgreSQL', () => {
       createLink = workerA.createGroupLink(studentId);
       await waitForBlockedQuery(
         prisma,
-        '%SELECT "id" FROM "users"%FOR UPDATE%',
+        '%SELECT "id" FROM "users"%FOR NO KEY UPDATE%',
         1,
       );
       unlink = workerB.unlinkGroup(studentId);
       await waitForBlockedQuery(
         prisma,
-        '%SELECT "id" FROM "users"%FOR UPDATE%',
+        '%SELECT "id" FROM "users"%FOR NO KEY UPDATE%',
         2,
       );
     } finally {

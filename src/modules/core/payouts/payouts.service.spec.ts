@@ -142,8 +142,8 @@ describe('PayoutsService.calculate', () => {
       'overlap-check',
       'lessons',
       'create',
-      'audit',
       'outbox',
+      'audit',
     ]);
     const auditCalls = audit.record.mock.calls as unknown as [
       { details: { totalPay: string } },
@@ -276,7 +276,8 @@ describe('PayoutsService.calculate', () => {
     await expect(service.calculate(dto)).rejects.toThrow('audit unavailable');
 
     expect(tx.payout.create).toHaveBeenCalledTimes(1);
-    expect(notifier.payoutChanged).not.toHaveBeenCalled();
+    // уведомление откатывается вместе с выплатой, только если записано через tx
+    expect(notifier.payoutChanged).toHaveBeenCalledWith('p1', tx);
   });
 
   it('fails if the teacher profile cannot be locked', async () => {
