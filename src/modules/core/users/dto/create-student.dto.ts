@@ -3,6 +3,7 @@ import {
   IsEnum,
   IsOptional,
   IsString,
+  Matches,
   IsUrl,
   MaxLength,
   ValidateIf,
@@ -18,7 +19,8 @@ export class CreateStudentDto extends CreateLiteUserDto {
   parentName?: string;
 
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
   birthDate?: string;
 
   @ValidateIf((o: CreateStudentDto) => o.balanceCurrency !== undefined)

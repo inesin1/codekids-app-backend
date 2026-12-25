@@ -346,6 +346,25 @@ describe('UsersService student access', () => {
     );
   });
 
+  it.each(['createTeacher', 'createStaff'] as const)(
+    '%s passes a date-only birthDate to Prisma as a Date',
+    async (method) => {
+      await service[method]({
+        firstName: 'Alex',
+        lastName: 'Teacher',
+        login: 'alex',
+        password: 'password123',
+        birthDate: '1990-05-17',
+        roles: [Role.TEACHER],
+      });
+
+      const [[{ data }]] = prisma.user.create.mock.calls as unknown as [
+        [{ data: { birthDate?: unknown } }],
+      ];
+      expect(data.birthDate).toEqual(new Date('1990-05-17'));
+    },
+  );
+
   it('rejects partial credentials when creating a student', async () => {
     await expect(
       service.createStudent({

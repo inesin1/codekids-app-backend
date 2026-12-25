@@ -154,7 +154,7 @@ export class UsersService {
   }
 
   async createTeacher(dto: CreateTeacherDto) {
-    const { payoutCurrency, ...userData } = dto;
+    const { payoutCurrency, birthDate, ...userData } = dto;
     this.assertCredentialPair(userData.login, userData.password, true);
     const hashedPassword = await bcrypt.hash(userData.password, 10);
     const user = await this.withLoginConflict(() =>
@@ -166,6 +166,7 @@ export class UsersService {
             contacts: this.normalizeContacts(userData.contacts),
             password: hashedPassword,
             teacherProfile: { create: { payoutCurrency } },
+            ...(birthDate && { birthDate: new Date(birthDate) }),
           },
           include: UsersService.profileExists,
         });
@@ -217,7 +218,7 @@ export class UsersService {
   }
 
   async createStaff(dto: CreateStaffDto) {
-    const { roles, ...userData } = dto;
+    const { roles, birthDate, ...userData } = dto;
     this.assertCredentialPair(userData.login, userData.password, true);
     const hashedPassword = await bcrypt.hash(userData.password, 10);
     const user = await this.withLoginConflict(() =>
@@ -232,6 +233,7 @@ export class UsersService {
             ...(roles.includes(Role.TEACHER) && {
               teacherProfile: { create: {} },
             }),
+            ...(birthDate && { birthDate: new Date(birthDate) }),
           },
           include: UsersService.profileExists,
         });
