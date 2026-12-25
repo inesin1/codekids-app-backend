@@ -150,16 +150,18 @@ export class UsersService {
 
   async createTeacher(dto: CreateUserDto) {
     this.assertCredentialPair(dto.login, dto.password, true);
+    const { birthDate, ...userData } = dto;
     const hashedPassword = await bcrypt.hash(dto.password, 10);
     const user = await this.withLoginConflict(() =>
       this.prisma.$transaction(async (tx) => {
         const created = await tx.user.create({
           data: {
-            ...dto,
-            login: dto.login.trim(),
-            contacts: this.normalizeContacts(dto.contacts),
+            ...userData,
+            login: userData.login.trim(),
+            contacts: this.normalizeContacts(userData.contacts),
             password: hashedPassword,
             teacherProfile: { create: {} },
+            ...(birthDate && { birthDate: new Date(birthDate) }),
           },
           include: UsersService.profileExists,
         });
@@ -209,7 +211,7 @@ export class UsersService {
   }
 
   async createStaff(dto: CreateStaffDto) {
-    const { roles, ...userData } = dto;
+    const { roles, birthDate, ...userData } = dto;
     this.assertCredentialPair(userData.login, userData.password, true);
     const hashedPassword = await bcrypt.hash(userData.password, 10);
     const user = await this.withLoginConflict(() =>
@@ -224,6 +226,7 @@ export class UsersService {
             ...(roles.includes(Role.TEACHER) && {
               teacherProfile: { create: {} },
             }),
+            ...(birthDate && { birthDate: new Date(birthDate) }),
           },
           include: UsersService.profileExists,
         });
