@@ -19,14 +19,21 @@ export type AnalyticsSummary =
       otherCurrencies: Array<{
         currency: Currency;
         lessonRevenue: string;
+        teacherAccrued: string;
         topUps: string | null;
       }>;
     }
   | {
       payoutCount: number;
-      totalPayout: string;
-      paidPayout: string;
-      pendingPayout: string;
+      totalPayout: string; // в рублях
+      paidPayout: string; // в рублях
+      pendingPayout: string; // в рублях
+      otherCurrencies: Array<{
+        currency: Currency;
+        totalPayout: string;
+        paidPayout: string;
+        pendingPayout: string;
+      }>;
     };
 
 export type AnalyticsRow = Record<

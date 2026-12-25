@@ -55,4 +55,8 @@ export class UpdateUserDto extends PartialType(
   @ValidateIf((o: UpdateUserDto) => o.balanceCurrency !== undefined)
   @IsEnum(Currency)
   balanceCurrency?: Currency;
+
+  @ValidateIf((o: UpdateUserDto) => o.payoutCurrency !== undefined)
+  @IsEnum(Currency)
+  payoutCurrency?: Currency;
 }

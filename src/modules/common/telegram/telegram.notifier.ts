@@ -518,9 +518,9 @@ export class TelegramNotifier {
               ? '✅ <b>Выплата произведена</b>'
               : '💰 <b>Начислена выплата</b>',
             `Период: ${formatDate(payout.periodStart)} — ${formatDate(periodEnd)}`,
-            `Занятия: ${money(payout.basePay)}`,
-            `Премии за отчёты: ${money(payout.bonusPay)}`,
-            `<b>Итого: ${money(payout.totalPay)}</b>`,
+            `Занятия: ${money(payout.basePay, payout.currency)}`,
+            `Премии за отчёты: ${money(payout.bonusPay, payout.currency)}`,
+            `<b>Итого: ${money(payout.totalPay, payout.currency)}</b>`,
           ].join('\n'),
         },
         db,

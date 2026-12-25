@@ -491,3 +491,36 @@ describe('TelegramNotifier.balanceLow', () => {
     expect(text).toContain('провести занятие в долг или перенести');
   });
 });
+
+describe('TelegramNotifier.payoutChanged', () => {
+  it('shows every amount in the payout currency', async () => {
+    const enqueue = jest
+      .fn<Promise<void>, [event: TelegramOutboxEvent, db?: unknown]>()
+      .mockResolvedValue(undefined);
+    const notifier = new TelegramNotifier(
+      {
+        payout: {
+          findUniqueOrThrow: jest.fn().mockResolvedValue({
+            status: 'PENDING',
+            periodStart: new Date('2026-11-30T21:00:00Z'),
+            periodEnd: new Date('2026-12-31T21:00:00Z'),
+            basePay: new Prisma.Decimal('100'),
+            bonusPay: new Prisma.Decimal('2'),
+            totalPay: new Prisma.Decimal('102'),
+            currency: Currency.EUR,
+            teacher: { userId: 'teacher-1' },
+          }),
+        },
+      } as unknown as PrismaService,
+      { enqueue } as unknown as TelegramService,
+      { get: () => undefined } as unknown as ConfigService,
+    );
+
+    await notifier.payoutChanged('payout-1');
+
+    const { text } = enqueue.mock.calls[0][0];
+    expect(text).toContain('Занятия: 100 €');
+    expect(text).toContain('Премии за отчёты: 2 €');
+    expect(text).toContain('Итого: 102 €');
+  });
+});

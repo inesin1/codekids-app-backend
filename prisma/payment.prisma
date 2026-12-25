@@ -79,6 +79,7 @@ model Payout {
   basePay  Decimal @db.Decimal(12, 2) // сумма за занятия (ставки)
   bonusPay Decimal @default(0) @db.Decimal(12, 2) // сумма премий за быстрые отчёты
   totalPay Decimal @db.Decimal(12, 2) // итого
+  currency Currency @default(RUB)
 
   status PayoutStatus @default(PENDING)
   paidAt DateTime?

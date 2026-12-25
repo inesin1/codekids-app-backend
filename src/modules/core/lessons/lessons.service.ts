@@ -488,6 +488,7 @@ export class LessonsService {
             enrollment: {
               select: { lessonPrice: true, teacherRate: true },
             },
+            teacher: { select: { payoutCurrency: true } },
           },
         });
         if (!lesson) throw new NotFoundException('Lesson not found');
@@ -513,6 +514,7 @@ export class LessonsService {
             completedAt,
             price,
             teacherRate,
+            teacherRateCurrency: lesson.teacher.payoutCurrency,
           },
         });
         if (!transition.count) {
@@ -553,6 +555,7 @@ export class LessonsService {
             details: {
               price: price.toString(),
               teacherRate: teacherRate.toString(),
+              teacherRateCurrency: lesson.teacher.payoutCurrency,
             },
           },
           tx,

@@ -12,7 +12,7 @@ import {
   Role,
   TelegramRecipientKind,
 } from '../../../generated/client';
-import { CreateUserDto } from './dto/create-user.dto';
+import { CreateTeacherDto } from './dto/create-teacher.dto';
 import { CreateStudentDto } from './dto/create-student.dto';
 import { CreateStaffDto } from './dto/create-staff.dto';
 import { LessonPlatformDto } from './dto/lesson-platform.dto';
@@ -153,18 +153,19 @@ export class UsersService {
     }
   }
 
-  async createTeacher(dto: CreateUserDto) {
-    this.assertCredentialPair(dto.login, dto.password, true);
-    const hashedPassword = await bcrypt.hash(dto.password, 10);
+  async createTeacher(dto: CreateTeacherDto) {
+    const { payoutCurrency, ...userData } = dto;
+    this.assertCredentialPair(userData.login, userData.password, true);
+    const hashedPassword = await bcrypt.hash(userData.password, 10);
     const user = await this.withLoginConflict(() =>
       this.prisma.$transaction(async (tx) => {
         const created = await tx.user.create({
           data: {
-            ...dto,
-            login: dto.login.trim(),
-            contacts: this.normalizeContacts(dto.contacts),
+            ...userData,
+            login: userData.login.trim(),
+            contacts: this.normalizeContacts(userData.contacts),
             password: hashedPassword,
-            teacherProfile: { create: {} },
+            teacherProfile: { create: { payoutCurrency } },
           },
           include: UsersService.profileExists,
         });
@@ -340,7 +341,10 @@ export class UsersService {
     const [teachers, total] = await Promise.all([
       this.prisma.user.findMany({
         where,
-        include: UsersService.profileExists,
+        include: {
+          ...UsersService.profileExists,
+          teacherProfile: { select: { userId: true, payoutCurrency: true } },
+        },
         orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
         ...paginationArgs(query),
       }),
@@ -482,6 +486,7 @@ export class UsersService {
       password,
       parentName,
       balanceCurrency,
+      payoutCurrency,
       ...userData
     } = dto;
     const hashedPassword =
@@ -496,6 +501,7 @@ export class UsersService {
           select: {
             isActive: true,
             studentProfile: { select: { userId: true } },
+            teacherProfile: { select: { userId: true } },
           },
         });
         if (!current) {
@@ -507,6 +513,12 @@ export class UsersService {
         if (hasStudentProfileUpdate && !current.studentProfile) {
           throw new BadRequestException(
             'Student fields can only be updated for a student',
+          );
+        }
+
+        if (payoutCurrency !== undefined && !current.teacherProfile) {
+          throw new BadRequestException(
+            'payoutCurrency can only be updated for a teacher',
           );
         }
 
@@ -534,6 +546,10 @@ export class UsersService {
           }),
           ...(roles?.includes(Role.TEACHER) && {
             teacherProfile: { upsert: { create: {}, update: {} } },
+          }),
+          // проведённые занятия хранят свою валюту, поэтому менять можно всегда
+          ...(payoutCurrency !== undefined && {
+            teacherProfile: { update: { payoutCurrency } },
           }),
           ...(hasStudentProfileUpdate && {
             studentProfile: {
@@ -613,6 +629,7 @@ export class UsersService {
               ...(dto.isActive !== undefined && { isActive: dto.isActive }),
               ...(roles !== undefined && { roles }),
               ...(balanceCurrency !== undefined && { balanceCurrency }),
+              ...(payoutCurrency !== undefined && { payoutCurrency }),
               ...(password !== undefined && { portalCredentialsUpdated: true }),
             },
           },

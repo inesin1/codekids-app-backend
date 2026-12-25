@@ -30,8 +30,6 @@ export const formatDate = (d: Date) =>
     .setLocale('ru')
     .toFormat('d MMMM yyyy');
 
-/** Форматирует сумму; без валюты это рубли, как в выплатах преподавателям. */
-export const money = (
-  v: Prisma.Decimal | number,
-  currency: Currency = Currency.RUB,
-) => `${Number(v).toLocaleString('ru-RU')} ${CURRENCY_SYMBOLS[currency]}`;
+/** Форматирует сумму в её валюте. */
+export const money = (v: Prisma.Decimal | number, currency: Currency) =>
+  `${Number(v).toLocaleString('ru-RU')} ${CURRENCY_SYMBOLS[currency]}`;

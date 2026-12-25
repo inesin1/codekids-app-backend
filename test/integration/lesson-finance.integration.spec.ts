@@ -192,7 +192,8 @@ describe('Lesson transitions, balances and payouts with PostgreSQL', () => {
 
   function config(hours = '24') {
     return {
-      get: (key: string) => (key === 'BONUS_AMOUNT' ? '12.35' : hours),
+      get: (key: string) =>
+        ({ BONUS_AMOUNT: '12.35', BONUS_WINDOW_HOURS: hours })[key],
     } as unknown as ConfigService;
   }
 
@@ -291,6 +292,53 @@ describe('Lesson transitions, balances and payouts with PostgreSQL', () => {
         where: { entityId: saved.id, action: 'payout.paid' },
       }),
     ).toBe(1);
+  });
+
+  it('keeps past rates in their currency when the teacher currency changes', async () => {
+    const complete = async (scheduledAt: string) => {
+      const row = await lesson();
+      await prisma.lesson.update({
+        where: { id: row.id },
+        data: { scheduledAt: new Date(scheduledAt) },
+      });
+      await service.complete(row.id);
+      // окно премии уже закрыто
+      return prisma.lesson.update({
+        where: { id: row.id },
+        data: { completedAt: new Date(scheduledAt) },
+      });
+    };
+    const before = await complete('2020-01-05T12:00:00Z');
+    await prisma.teacherProfile.update({
+      where: { userId: teacherIds[0] },
+      data: { payoutCurrency: Currency.EUR },
+    });
+    const after = await complete('2020-01-20T12:00:00Z');
+    expect(before.teacherRateCurrency).toBe('RUB');
+    expect(after.teacherRateCurrency).toBe('EUR');
+
+    await expect(
+      payouts().calculate({ teacherId: teacherIds[0], ...historicalPeriod }),
+    ).rejects.toThrow('different currencies');
+
+    const rubles = await payouts().calculate({
+      teacherId: teacherIds[0],
+      periodStart: '2020-01-01T00:00:00Z',
+      periodEnd: '2020-01-10T00:00:00Z',
+    });
+    const euros = await payouts().calculate({
+      teacherId: teacherIds[0],
+      periodStart: '2020-01-10T00:00:00Z',
+      periodEnd: '2020-02-01T00:00:00Z',
+    });
+    expect([rubles.currency, rubles.totalPay.toString()]).toEqual([
+      'RUB',
+      '50.1',
+    ]);
+    expect([euros.currency, euros.totalPay.toString()]).toEqual([
+      'EUR',
+      '50.1',
+    ]);
   });
 
   it('rejects calculation until the included lesson bonus window has closed', async () => {

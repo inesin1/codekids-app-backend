@@ -47,6 +47,10 @@ export async function createAnalyticsWorkbook(
         `Выручка занятий, ${symbol}`,
         Number(item.lessonRevenue),
       ]);
+      summary.addRow([
+        `Начислено преподавателям, ${symbol}`,
+        Number(item.teacherAccrued),
+      ]);
       if (item.topUps != null) {
         summary.addRow([`Пополнения баланса, ${symbol}`, Number(item.topUps)]);
       }
@@ -62,11 +66,16 @@ export async function createAnalyticsWorkbook(
       { header: 'Длительность, мин', key: 'durationMinutes', width: 20 },
       { header: 'Выручка', key: 'price', width: 16 },
       { header: 'Валюта', key: 'currency', width: 10 },
-      { header: 'Ставка преподавателя, ₽', key: 'teacherRate', width: 22 },
-      { header: 'Премия, ₽', key: 'bonusAmount', width: 16 },
+      { header: 'Ставка преподавателя', key: 'teacherRate', width: 22 },
+      { header: 'Премия', key: 'bonusAmount', width: 16 },
+      {
+        header: 'Валюта ставки и премии',
+        key: 'teacherRateCurrency',
+        width: 24,
+      },
     ];
     sheet.views = [{ state: 'frozen', ySplit: 1 }];
-    sheet.autoFilter = 'A1:J1';
+    sheet.autoFilter = 'A1:K1';
     sheet.getRow(1).font = { bold: true };
     sheet.getColumn('scheduledAt').numFmt = 'dd.mm.yyyy hh:mm';
     sheet.getColumn('completedAt').numFmt = 'dd.mm.yyyy hh:mm';
@@ -86,6 +95,7 @@ export async function createAnalyticsWorkbook(
         row.currency,
         row.teacherRate == null ? '' : Number(row.teacherRate),
         Number(row.bonusAmount),
+        row.teacherRateCurrency,
       ]);
       const processedRows = index + 1;
       if (
@@ -102,9 +112,15 @@ export async function createAnalyticsWorkbook(
       { totalPayout: string }
     >;
     summary.addRow(['Количество выплат', payoutSummary.payoutCount]);
-    summary.addRow(['Начислено', Number(payoutSummary.totalPayout)]);
-    summary.addRow(['Выплачено', Number(payoutSummary.paidPayout)]);
-    summary.addRow(['К выплате', Number(payoutSummary.pendingPayout)]);
+    summary.addRow(['Начислено, ₽', Number(payoutSummary.totalPayout)]);
+    summary.addRow(['Выплачено, ₽', Number(payoutSummary.paidPayout)]);
+    summary.addRow(['К выплате, ₽', Number(payoutSummary.pendingPayout)]);
+    for (const item of payoutSummary.otherCurrencies) {
+      const symbol = CURRENCY_SYMBOLS[item.currency];
+      summary.addRow([`Начислено, ${symbol}`, Number(item.totalPayout)]);
+      summary.addRow([`Выплачено, ${symbol}`, Number(item.paidPayout)]);
+      summary.addRow([`К выплате, ${symbol}`, Number(item.pendingPayout)]);
+    }
 
     const sheet = workbook.addWorksheet('Выплаты');
     sheet.columns = [
@@ -114,11 +130,12 @@ export async function createAnalyticsWorkbook(
       { header: 'Базовая сумма', key: 'basePay', width: 18 },
       { header: 'Премии', key: 'bonusPay', width: 16 },
       { header: 'Итого', key: 'totalPay', width: 16 },
+      { header: 'Валюта', key: 'currency', width: 10 },
       { header: 'Статус', key: 'status', width: 16 },
       { header: 'Дата выплаты', key: 'paidAt', width: 24 },
     ];
     sheet.views = [{ state: 'frozen', ySplit: 1 }];
-    sheet.autoFilter = 'A1:H1';
+    sheet.autoFilter = 'A1:I1';
     sheet.getRow(1).font = { bold: true };
     sheet.getColumn('periodStart').numFmt = 'dd.mm.yyyy';
     sheet.getColumn('periodEnd').numFmt = 'dd.mm.yyyy';
@@ -135,6 +152,7 @@ export async function createAnalyticsWorkbook(
         Number(row.basePay),
         Number(row.bonusPay),
         Number(row.totalPay),
+        row.currency,
         row.status === 'PAID' ? 'Выплачено' : 'Начислено',
         row.paidAt == null ? null : toExcelBusinessTime(row.paidAt),
       ]);

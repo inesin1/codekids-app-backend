@@ -19,7 +19,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { Role } from '../../../generated/client';
 import { Roles } from '../../common/auth/decorators/roles.decorator';
 import { UsersService } from './users.service';
-import { CreateUserDto } from './dto/create-user.dto';
+import { CreateTeacherDto } from './dto/create-teacher.dto';
 import { CreateStudentDto } from './dto/create-student.dto';
 import { CreateStaffDto } from './dto/create-staff.dto';
 import { LessonPlatformDto } from './dto/lesson-platform.dto';
@@ -36,7 +36,7 @@ export class UsersController {
 
   @Roles(Role.ADMIN, Role.MANAGER)
   @Post('teachers')
-  createTeacher(@Body() dto: CreateUserDto) {
+  createTeacher(@Body() dto: CreateTeacherDto) {
     return this.usersService.createTeacher(dto);
   }
 

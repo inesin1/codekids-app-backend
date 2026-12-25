@@ -119,6 +119,7 @@ model Lesson {
   // Snapshot fields are set when the lesson is completed.
   price       Decimal? @db.Decimal(10, 2)
   teacherRate Decimal? @db.Decimal(10, 2) // начислено преподавателю
+  teacherRateCurrency Currency @default(RUB) // ставки и премии; до завершения смотри валюту преподавателя
 
   completedAt DateTime? // когда преподаватель отметил «проведено»
 

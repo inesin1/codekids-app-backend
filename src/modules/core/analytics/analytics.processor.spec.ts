@@ -62,6 +62,7 @@ describe('AnalyticsProcessor', () => {
       basePay: '10.10',
       bonusPay: '0.20',
       totalPay: '10.30',
+      currency: 'RUB',
       status: 'PAID',
       paidAt: '2026-07-03T00:00:00.000Z',
     });
@@ -73,6 +74,7 @@ describe('AnalyticsProcessor', () => {
           totalPayout: '20.60',
           paidPayout: '20.60',
           pendingPayout: '0',
+          otherCurrencies: [],
         },
         data: [createPayoutRow('p1'), createPayoutRow('p2')],
       }),

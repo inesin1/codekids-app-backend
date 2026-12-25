@@ -250,6 +250,52 @@ describe('UsersService student access', () => {
     },
   );
 
+  it('stores the payout currency of a new teacher in the teacher profile', async () => {
+    await service.createTeacher({
+      firstName: 'Anna',
+      lastName: 'Teacher',
+      login: 'anna',
+      password: 'password-1',
+      payoutCurrency: Currency.EUR,
+    });
+
+    const [[{ data }]] = prisma.user.create.mock.calls as unknown as [
+      [{ data: object }],
+    ];
+    expect(data).toMatchObject({
+      teacherProfile: { create: { payoutCurrency: 'EUR' } },
+    });
+    expect(data).not.toHaveProperty('payoutCurrency');
+  });
+
+  it('changes the payout currency of an existing teacher', async () => {
+    tx.user.findUnique.mockResolvedValue({
+      isActive: true,
+      studentProfile: null,
+      teacherProfile: { userId: 'teacher-1' },
+    });
+
+    await service.update('teacher-1', { payoutCurrency: Currency.KZT });
+
+    const [[args]] = tx.user.update.mock.calls as unknown as [
+      [{ data: object }],
+    ];
+    expect(args.data).toMatchObject({
+      teacherProfile: { update: { payoutCurrency: 'KZT' } },
+    });
+    expect(auditRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ details: { payoutCurrency: 'KZT' } }),
+      tx,
+    );
+  });
+
+  it('rejects a payout currency for a user who is not a teacher', async () => {
+    await expect(
+      service.update('student-1', { payoutCurrency: Currency.EUR }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(tx.user.update).not.toHaveBeenCalled();
+  });
+
   it('accepts the unchanged currency of a used balance', async () => {
     tx.studentProfile.findUniqueOrThrow.mockResolvedValue({
       balance: new Prisma.Decimal(100),

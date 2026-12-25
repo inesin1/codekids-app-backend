@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import {
+  Currency,
   LessonReportStatus,
   LessonStatus,
   Prisma,
@@ -142,6 +143,7 @@ describe('LessonsService', () => {
         .mockResolvedValueOnce({
           ...scheduledLesson,
           enrollment: { lessonPrice, teacherRate },
+          teacher: { payoutCurrency: Currency.EUR },
         });
       tx.lesson.findUniqueOrThrow.mockResolvedValue({
         ...scheduledLesson,
@@ -170,6 +172,7 @@ describe('LessonsService', () => {
           status: LessonStatus;
           price: Prisma.Decimal;
           teacherRate: Prisma.Decimal;
+          teacherRateCurrency: Currency;
         };
       }>(tx.lesson.updateMany);
       expect(completion.where).toEqual({
@@ -179,6 +182,7 @@ describe('LessonsService', () => {
       expect(completion.data.status).toBe(LessonStatus.COMPLETED);
       expect(completion.data.price.toString()).toBe('100.25');
       expect(completion.data.teacherRate.toString()).toBe('50.1');
+      expect(completion.data.teacherRateCurrency).toBe('EUR');
       expect(tx.studentProfile.update).toHaveBeenCalledWith({
         where: { userId: 's1' },
         data: { balance: new Prisma.Decimal('399.75') },

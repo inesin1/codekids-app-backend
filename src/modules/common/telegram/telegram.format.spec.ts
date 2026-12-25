@@ -10,8 +10,4 @@ describe('money', () => {
   ])('formats an amount in %s', (currency, expected) => {
     expect(money(new Prisma.Decimal('10.50'), currency)).toBe(expected);
   });
-
-  it('formats payouts in rubles by default', () => {
-    expect(money(15)).toBe('15 ₽');
-  });
 });

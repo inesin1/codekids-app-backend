@@ -6,11 +6,13 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  Currency,
   LessonReportStatus,
   LessonStatus,
   Prisma,
 } from '../../../generated/client';
 import { AuditService } from '../../common/audit/audit.service';
+import { CURRENCIES } from '../../common/currency';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { TelegramNotifier } from '../../common/telegram/telegram.notifier';
 import { CreateReportDto } from './dto/create-report.dto';
@@ -19,7 +21,7 @@ import { studentReportSelect } from './student-select';
 
 @Injectable()
 export class ReportsService {
-  private readonly bonusAmount: Prisma.Decimal;
+  private readonly bonusAmounts: Partial<Record<Currency, Prisma.Decimal>> = {};
   private readonly bonusWindowMs: number;
 
   constructor(
@@ -28,13 +30,18 @@ export class ReportsService {
     private readonly notifier: TelegramNotifier,
     config: ConfigService,
   ) {
-    const bonusAmount = new Prisma.Decimal(
-      config.get<string>('BONUS_AMOUNT') ?? '50',
-    );
-    if (!bonusAmount.isFinite() || bonusAmount.lt(0)) {
-      throw new Error('BONUS_AMOUNT must be a non-negative decimal');
+    // рублёвая премия по умолчанию 50; в другой валюте премии нет, пока не задана её сумма
+    for (const currency of CURRENCIES) {
+      const isRuble = currency === Currency.RUB;
+      const key = isRuble ? 'BONUS_AMOUNT' : `BONUS_AMOUNT_${currency}`;
+      const value = config.get<string>(key) || (isRuble ? '50' : undefined);
+      if (value === undefined) continue;
+      const amount = new Prisma.Decimal(value);
+      if (!amount.isFinite() || amount.lt(0)) {
+        throw new Error(`${key} must be a non-negative decimal`);
+      }
+      this.bonusAmounts[currency] = amount;
     }
-    this.bonusAmount = bonusAmount;
 
     const bonusWindowHours = Number(config.get('BONUS_WINDOW_HOURS') ?? '24');
     if (!Number.isFinite(bonusWindowHours) || bonusWindowHours < 0) {
@@ -168,6 +175,7 @@ export class ReportsService {
               status: true,
               completedAt: true,
               scheduledAt: true,
+              teacherRateCurrency: true,
             },
           },
         },
@@ -196,8 +204,10 @@ export class ReportsService {
 
       const firstSubmission = !report.submittedAt;
       const edited = !firstSubmission;
+      const bonusAmount = this.bonusAmounts[report.lesson.teacherRateCurrency];
       let awardBonus = false;
       if (
+        bonusAmount &&
         firstSubmission &&
         report.lesson.completedAt &&
         this.isWithinBonusWindow(report.lesson.completedAt)
@@ -222,7 +232,7 @@ export class ReportsService {
           sentToTelegram: false,
           bonusApplied,
           bonusAmount:
-            report.bonusAmount ?? (awardBonus ? this.bonusAmount : undefined),
+            report.bonusAmount ?? (awardBonus ? bonusAmount : undefined),
         },
       });
       await this.notifier.queueReport(report.id, edited, tx);
