@@ -64,7 +64,7 @@ export class PaymentsService {
     });
   }
 
-  /** Зачисляет бонус на рублёвый баланс: это не оплата, записи Payment нет. */
+  /** Зачисляет бонус на баланс в его валюте: это не оплата, записи Payment нет. */
   async creditBonus(
     tx: Prisma.TransactionClient,
     studentId: string,

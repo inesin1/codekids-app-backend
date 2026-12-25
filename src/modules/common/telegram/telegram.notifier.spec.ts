@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  Currency,
   NotificationType,
   Prisma,
   TelegramRecipientKind,
@@ -412,5 +413,81 @@ describe('TelegramNotifier.shopOrderChanged', () => {
         line,
       ].join('\n'),
     );
+  });
+});
+
+describe('TelegramNotifier.balanceLow', () => {
+  const enqueue = jest.fn<
+    Promise<void>,
+    [event: TelegramOutboxEvent, db?: unknown]
+  >();
+  const findStaff = jest.fn();
+  const notifier = new TelegramNotifier(
+    {
+      user: { findMany: findStaff },
+    } as unknown as PrismaService,
+    { enqueue } as unknown as TelegramService,
+    { get: () => undefined } as unknown as ConfigService,
+  );
+  const forecast = {
+    studentId: 'student-1',
+    student: { firstName: 'Иван', lastName: '<Петров>' },
+    currency: Currency.EUR,
+    balance: new Prisma.Decimal('10'),
+    lessonCount: 2,
+    total: new Prisma.Decimal('40'),
+    shortfall: new Prisma.Decimal('30'),
+    firstUnpaidAt: new Date('2026-12-29T13:00:00Z'),
+    periodKey: 'topup-1',
+    stage: 'WEEK',
+  } as const;
+
+  beforeEach(() => {
+    enqueue.mockReset().mockResolvedValue(undefined);
+    findStaff
+      .mockReset()
+      .mockResolvedValue([{ id: 'staff-1' }, { id: 'staff-2' }]);
+  });
+
+  it('tells each staff member once per top-up and stage, never the student group', async () => {
+    await notifier.balanceLow(forecast);
+
+    expect(enqueue.mock.calls.map(([event]) => event)).toEqual(
+      ['staff-1', 'staff-2'].map(
+        (id) =>
+          expect.objectContaining({
+            recipient: { kind: TelegramRecipientKind.USER, id },
+            type: NotificationType.BALANCE_LOW,
+            entityId: 'student-1',
+            occurrenceKey: 'topup-1:WEEK',
+          }) as unknown,
+      ),
+    );
+    const { text } = enqueue.mock.calls[0][0];
+    expect(text).toContain('Не хватает: <b>30 €</b>');
+    expect(text).toContain('29 декабря, 16:00');
+    expect(text).toContain('Иван &lt;Петров&gt;');
+    expect(text).toContain('пополните баланс на 30 €');
+  });
+
+  it('calls a negative balance a debt in the parent text', async () => {
+    await notifier.balanceLow({
+      ...forecast,
+      balance: new Prisma.Decimal('-10'),
+      shortfall: new Prisma.Decimal('50'),
+      stage: 'TWO_DAYS',
+    });
+
+    const { text } = enqueue.mock.calls[0][0];
+    expect(text).toContain('Задолженность: 10 €');
+    expect(text).toContain('Напоминаем об оплате');
+  });
+
+  it('asks the manager for a decision a day before the unpaid lesson', async () => {
+    await notifier.balanceLow({ ...forecast, stage: 'DAY' });
+
+    const { text, occurrenceKey } = enqueue.mock.calls[0][0];
+    expect(occurrenceKey).toBe('topup-1:DAY');
+    expect(text).toContain('провести занятие в долг или перенести');
   });
 });

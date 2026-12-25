@@ -12,6 +12,7 @@ import { PrismaService } from '../../src/modules/common/prisma/prisma.service';
 import { TelegramNotifier } from '../../src/modules/common/telegram/telegram.notifier';
 import { TelegramService } from '../../src/modules/common/telegram/telegram.service';
 import { LessonsController } from '../../src/modules/core/lessons/lessons.controller';
+import { BalanceForecastService } from '../../src/modules/core/lessons/balance-forecast.service';
 import { LessonsService } from '../../src/modules/core/lessons/lessons.service';
 import { MaterialsController } from '../../src/modules/core/lessons/materials.controller';
 import { MaterialsService } from '../../src/modules/core/lessons/materials.service';
@@ -52,7 +53,13 @@ const user = { omit: { password: true } } as const;
 const fullLesson = {
   teacher: { include: { user } },
   student: {
-    select: { userId: true, lessonPlatform: true, meetingUrl: true, user },
+    select: {
+      userId: true,
+      balanceCurrency: true,
+      lessonPlatform: true,
+      meetingUrl: true,
+      user,
+    },
   },
   enrollment: {
     select: { id: true, courseId: true, course: true, meetingUrl: true },
@@ -125,7 +132,12 @@ describe('lesson data visible to each role with PostgreSQL', () => {
       lessonCanceled: jest.fn(),
       rescheduleRequestChanged: jest.fn(),
     } as unknown as TelegramNotifier;
-    const lessonsService = new LessonsService(prisma, audit, notifier);
+    const lessonsService = new LessonsService(
+      prisma,
+      audit,
+      notifier,
+      new BalanceForecastService(prisma, notifier),
+    );
     lessons = new LessonsController(lessonsService, {} as never, {} as never);
     materials = new MaterialsController(
       new MaterialsService(prisma, audit, notifier),

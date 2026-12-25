@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { Prisma, PayoutStatus } from '../../../generated/client';
+import { Currency, Prisma, PayoutStatus } from '../../../generated/client';
 import { AnalyticsService } from './analytics.service';
 
 describe('AnalyticsService', () => {
@@ -16,11 +16,20 @@ describe('AnalyticsService', () => {
 
   beforeEach(() => jest.resetAllMocks());
 
+  function mockTopUps(amounts: Partial<Record<Currency, string>>) {
+    prisma.payment.aggregate.mockImplementation(
+      ({ where }: { where: { student: { balanceCurrency: Currency } } }) => {
+        const amount = amounts[where.student.balanceCurrency];
+        return Promise.resolve({
+          _sum: { amount: amount ? new Prisma.Decimal(amount) : null },
+        });
+      },
+    );
+  }
+
   it('uses business-day boundaries and exact Decimal sums over a full year', async () => {
     prisma.lesson.findMany.mockResolvedValueOnce([createLessonRow()]);
-    prisma.payment.aggregate.mockResolvedValue({
-      _sum: { amount: new Prisma.Decimal('15.05') },
-    });
+    mockTopUps({ RUB: '15.05' });
 
     const result = await service.exportLessons({
       dateFrom: '2026-01-01',
@@ -42,7 +51,40 @@ describe('AnalyticsService', () => {
       lessonRevenue: '10.1',
       teacherAccrued: '8.3',
       topUps: '15.05',
+      otherCurrencies: [],
     });
+  });
+
+  it('never adds amounts of different currencies together', async () => {
+    prisma.lesson.findMany.mockResolvedValueOnce([
+      createLessonRow(),
+      createLessonRow(Currency.EUR),
+      createLessonRow(Currency.EUR),
+    ]);
+    mockTopUps({ RUB: '100', EUR: '40', KZT: '5000' });
+
+    const result = await service.exportLessons({
+      dateFrom: '2026-01-01',
+      dateTo: '2026-12-31',
+      page: 1,
+      limit: 20,
+    });
+
+    expect(result.summary).toEqual({
+      completedLessonCount: 3,
+      lessonRevenue: '10.1',
+      teacherAccrued: '24.9',
+      topUps: '100',
+      otherCurrencies: [
+        { currency: 'EUR', lessonRevenue: '20.2', topUps: '40' },
+        { currency: 'KZT', lessonRevenue: '0', topUps: '5000' },
+      ],
+    });
+    expect(result.data.map(({ currency }) => currency)).toEqual([
+      'RUB',
+      'EUR',
+      'EUR',
+    ]);
   });
 
   it('applies teacher and student filters while hiding topups whenever a teacher is filtered', async () => {
@@ -211,7 +253,7 @@ describe('AnalyticsService', () => {
   });
 });
 
-function createLessonRow() {
+function createLessonRow(balanceCurrency: Currency = Currency.RUB) {
   return {
     id: 'l1',
     scheduledAt: new Date('2026-06-15T10:00:00.000Z'),
@@ -222,7 +264,10 @@ function createLessonRow() {
     price: new Prisma.Decimal('10.10'),
     teacherRate: new Prisma.Decimal('8.10'),
     teacher: { user: { firstName: 'Teacher', lastName: 'One' } },
-    student: { user: { firstName: 'Student', lastName: 'One' } },
+    student: {
+      balanceCurrency,
+      user: { firstName: 'Student', lastName: 'One' },
+    },
     enrollment: { course: { name: 'Math' } },
     report: { bonusApplied: true, bonusAmount: new Prisma.Decimal('0.20') },
   };

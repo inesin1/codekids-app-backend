@@ -11,6 +11,7 @@ describe('AnalyticsProcessor', () => {
           lessonRevenue: '20.20',
           teacherAccrued: '16.40',
           topUps: '30.00',
+          otherCurrencies: [],
         },
         data: [
           lesson('l1', '10.10', new Date('2026-06-01T09:00:00.000Z')),

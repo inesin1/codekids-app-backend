@@ -35,6 +35,7 @@ enum NotificationType {
   BIRTHDAY_REMINDER_DAY // за сутки до дня рождения
   BIRTHDAY_REMINDER_TODAY // в день рождения
   SHOP_ORDER
+  BALANCE_LOW // баланса не хватит на занятия ближайших 7 дней
 }
 
 enum TelegramRecipientKind {

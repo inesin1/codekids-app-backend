@@ -16,6 +16,7 @@ const includeProfiles = {
   student: {
     select: {
       userId: true,
+      balanceCurrency: true, // валюта lessonPrice
       user: { omit: { password: true } },
     },
   },

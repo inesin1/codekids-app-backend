@@ -1,3 +1,4 @@
+import { Currency, Prisma } from '../../../generated/client';
 import { TelegramDigestService } from './telegram-digest.service';
 
 describe('TelegramDigestService', () => {
@@ -37,5 +38,34 @@ describe('TelegramDigestService', () => {
     expect(lesson.count).toHaveBeenCalledTimes(2);
     expect(rescheduleRequest.count).toHaveBeenCalledTimes(1);
     expect(studentProfile.count).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows each debt in the currency of the student balance', async () => {
+    const empty = {
+      findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
+    };
+    const service = new TelegramDigestService(
+      {
+        lesson: empty,
+        rescheduleRequest: empty,
+        studentProfile: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              balance: new Prisma.Decimal('-20'),
+              balanceCurrency: Currency.EUR,
+              user: { firstName: 'Иван', lastName: 'Петров' },
+            },
+          ]),
+          count: jest.fn().mockResolvedValueOnce(1).mockResolvedValue(0),
+        },
+        telegramNotification: { count: jest.fn().mockResolvedValue(0) },
+      } as never,
+      {} as never,
+    );
+
+    await expect(
+      service.buildText(new Date('2026-10-03T10:00:00Z')),
+    ).resolves.toContain('Иван Петров: -20 €');
   });
 });

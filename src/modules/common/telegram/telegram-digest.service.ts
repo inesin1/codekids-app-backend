@@ -165,7 +165,10 @@ export class TelegramDigestService {
       ),
       this.section(
         '💸 Ученики с задолженностью',
-        debtors.map((p) => `• ${fullName(p.user)}: ${money(p.balance)}`),
+        debtors.map(
+          (p) =>
+            `• ${fullName(p.user)}: ${money(p.balance, p.balanceCurrency)}`,
+        ),
         debtorCount,
       ),
       studentsWithoutGroup

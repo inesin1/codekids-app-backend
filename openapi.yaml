@@ -2259,13 +2259,41 @@ components:
 
     LessonsAnalyticsSummary:
       type: object
-      required: [completedLessonCount, lessonRevenue, teacherAccrued, topUps]
+      required:
+        [
+          completedLessonCount,
+          lessonRevenue,
+          teacherAccrued,
+          topUps,
+          otherCurrencies,
+        ]
       properties:
         completedLessonCount: { type: integer, minimum: 0 }
-        lessonRevenue: { type: string, description: Exact Decimal string }
-        teacherAccrued: { type: string, description: Exact Decimal string }
+        lessonRevenue: { type: string, description: Exact Decimal string in RUB }
+        teacherAccrued:
+          { type: string, description: Exact Decimal string in RUB }
         topUps:
-          { type: string, nullable: true, description: Exact Decimal string }
+          {
+            type: string,
+            nullable: true,
+            description: Exact Decimal string in RUB,
+          }
+        otherCurrencies:
+          type: array
+          description: Totals of students with a non-RUB balance; currencies without amounts are omitted.
+          items:
+            type: object
+            required: [currency, lessonRevenue, topUps]
+            properties:
+              currency: { $ref: '#/components/schemas/Currency' }
+              lessonRevenue:
+                { type: string, description: Exact Decimal string }
+              topUps:
+                {
+                  type: string,
+                  nullable: true,
+                  description: Exact Decimal string,
+                }
 
     PayoutsAnalyticsSummary:
       type: object
@@ -2285,6 +2313,7 @@ components:
           completedAt,
           durationMinutes,
           price,
+          currency,
           teacherRate,
           bonusAmount,
           teacherId,
@@ -2299,6 +2328,7 @@ components:
         completedAt: { type: string, format: date-time }
         durationMinutes: { type: integer }
         price: { type: string, description: Exact Decimal string }
+        currency: { $ref: '#/components/schemas/Currency' }
         teacherRate:
           { type: string, nullable: true, description: Exact Decimal string }
         bonusAmount: { type: string, description: Exact Decimal string }
@@ -2526,6 +2556,8 @@ components:
         birthDate:
           type: string
           format: date-time
+        balanceCurrency:
+          $ref: '#/components/schemas/Currency'
         lessonPlatform:
           nullable: true
           allOf:
@@ -2537,6 +2569,12 @@ components:
           maxLength: 2048
           nullable: true
           description: Required for every platform except DISCORD.
+
+    Currency:
+      type: string
+      enum: [RUB, EUR, USD, KZT]
+      default: RUB
+      description: Currency of the student balance and lesson prices. Teacher rates and payouts are always in RUB.
 
     LessonPlatform:
       type: string
@@ -2611,6 +2649,10 @@ components:
         parentName:
           type: string
           maxLength: 201
+        balanceCurrency:
+          allOf:
+            - $ref: '#/components/schemas/Currency'
+          description: Students only. Rejected with 409 after the first balance operation.
 
     User:
       type: object
@@ -2688,6 +2730,10 @@ components:
         balance:
           type: string
           description: Decimal(12,2) student balance; may be negative. Omitted from teacher student lists.
+        balanceCurrency:
+          allOf:
+            - $ref: '#/components/schemas/Currency'
+          description: Omitted from teacher student lists.
         coinBalance:
           type: integer
           minimum: 0

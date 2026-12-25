@@ -9,6 +9,7 @@ describe('createAnalyticsWorkbook date handling', () => {
       lessonRevenue: '20',
       teacherAccrued: '16',
       topUps: null,
+      otherCurrencies: [],
     };
     const data: AnalyticsRow[] = [
       lesson('date', new Date('2026-06-01T09:00:00.000Z')),
@@ -32,6 +33,45 @@ describe('createAnalyticsWorkbook date handling', () => {
     expect(sheet.getCell('A3').value).toEqual(
       businessExcelDate(2026, 6, 1, 12),
     );
+  });
+
+  it('labels every amount with its currency', async () => {
+    const workbook = await loadWorkbook(
+      await createAnalyticsWorkbook(
+        'lessons',
+        {
+          completedLessonCount: 2,
+          lessonRevenue: '10',
+          teacherAccrued: '16',
+          topUps: '15',
+          otherCurrencies: [
+            { currency: 'EUR', lessonRevenue: '20', topUps: '40' },
+          ],
+        },
+        [
+          lesson('rub', '2026-06-01T09:00:00.000Z'),
+          { ...lesson('eur', '2026-06-02T09:00:00.000Z'), currency: 'EUR' },
+        ],
+        '2026-06-01',
+        '2026-06-30',
+      ),
+    );
+
+    const summary = new Map<unknown, unknown>();
+    workbook.getWorksheet('Итоги')!.eachRow((row) => {
+      summary.set(row.getCell(1).value, row.getCell(2).value);
+    });
+    expect(summary.get('Выручка занятий, ₽')).toBe(10);
+    expect(summary.get('Пополнения баланса, ₽')).toBe(15);
+    expect(summary.get('Выручка занятий, €')).toBe(20);
+    expect(summary.get('Пополнения баланса, €')).toBe(40);
+
+    const sheet = workbook.getWorksheet('Занятия')!;
+    const currencyColumn = (sheet.getRow(1).values as unknown[]).indexOf(
+      'Валюта',
+    );
+    expect(sheet.getRow(2).getCell(currencyColumn).value).toBe('RUB');
+    expect(sheet.getRow(3).getCell(currencyColumn).value).toBe('EUR');
   });
 
   it('exports payout dates and exclusive period ends from Date objects and ISO strings', async () => {
@@ -111,6 +151,7 @@ function lesson(id: string, completedAt: Date | string) {
     courseName: 'Math',
     durationMinutes: 60,
     price: '10',
+    currency: 'RUB',
     teacherRate: '8',
     bonusAmount: '0',
   };

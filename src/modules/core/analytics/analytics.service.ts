@@ -1,5 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma, LessonStatus, PayoutStatus } from '../../../generated/client';
+import {
+  Currency,
+  Prisma,
+  LessonStatus,
+  PayoutStatus,
+} from '../../../generated/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   LessonsAnalyticsQueryDto,
@@ -7,6 +12,9 @@ import {
 } from './dto/analytics-query.dto';
 import { buildAnalyticsDateRange } from './analytics-date-range';
 import type { AnalyticsDateRange } from './analytics-date-range';
+
+// рубли первыми: в них основные итоги отчёта
+const CURRENCIES = [Currency.RUB, Currency.EUR, Currency.USD, Currency.KZT];
 
 @Injectable()
 export class AnalyticsService {
@@ -33,6 +41,7 @@ export class AnalyticsService {
           studentId: true,
           student: {
             select: {
+              balanceCurrency: true,
               user: { select: { firstName: true, lastName: true } },
             },
           },
@@ -46,11 +55,15 @@ export class AnalyticsService {
         orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
       }),
       topupWhere
-        ? this.prisma.payment.aggregate({
-            where: topupWhere,
-            _sum: { amount: true },
-          })
-        : Promise.resolve({ _sum: { amount: null } }),
+        ? Promise.all(
+            CURRENCIES.map((balanceCurrency) =>
+              this.prisma.payment.aggregate({
+                where: { ...topupWhere, student: { balanceCurrency } },
+                _sum: { amount: true },
+              }),
+            ),
+          )
+        : null,
     ]);
     const data = lessons.map((lesson) => ({
       id: lesson.id,
@@ -64,6 +77,7 @@ export class AnalyticsService {
       studentName:
         `${lesson.student.user.firstName} ${lesson.student.user.lastName}`.trim(),
       price: lesson.price?.toString() ?? '0',
+      currency: lesson.student.balanceCurrency,
       teacherRate: lesson.teacherRate?.toString() ?? null,
       bonusApplied: lesson.report?.bonusApplied ?? false,
       bonusAmount:
@@ -73,7 +87,15 @@ export class AnalyticsService {
       courseName: lesson.enrollment.course.name,
     }));
     const zero = new Prisma.Decimal(0);
-    const revenue = lessons.reduce((sum, l) => sum.add(l.price ?? zero), zero);
+    // суммы в разных валютах не складываем
+    const [rubles, ...others] = CURRENCIES.map((currency, index) => ({
+      currency,
+      lessonRevenue: lessons
+        .filter((l) => l.student.balanceCurrency === currency)
+        .reduce((sum, l) => sum.add(l.price ?? zero), zero)
+        .toString(),
+      topUps: topups ? (topups[index]._sum.amount ?? zero).toString() : null,
+    }));
     const base = lessons.reduce(
       (sum, l) => sum.add(l.teacherRate ?? zero),
       zero,
@@ -85,9 +107,13 @@ export class AnalyticsService {
     return {
       summary: {
         completedLessonCount: lessons.length,
-        lessonRevenue: revenue.toString(),
+        lessonRevenue: rubles.lessonRevenue,
         teacherAccrued: base.add(bonus).toString(),
-        topUps: topupWhere ? (topups._sum.amount ?? zero).toString() : null,
+        topUps: rubles.topUps,
+        otherCurrencies: others.filter(
+          ({ lessonRevenue, topUps }) =>
+            Number(lessonRevenue) || Number(topUps),
+        ),
       },
       data,
     };

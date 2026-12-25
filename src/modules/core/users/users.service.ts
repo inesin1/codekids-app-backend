@@ -6,7 +6,12 @@ import {
 } from '@nestjs/common';
 import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { Prisma, Role, TelegramRecipientKind } from '../../../generated/client';
+import {
+  Currency,
+  Prisma,
+  Role,
+  TelegramRecipientKind,
+} from '../../../generated/client';
 import { CreateUserDto } from './dto/create-user.dto';
 import { CreateStudentDto } from './dto/create-student.dto';
 import { CreateStaffDto } from './dto/create-staff.dto';
@@ -175,6 +180,7 @@ export class UsersService {
     const {
       birthDate,
       parentName,
+      balanceCurrency,
       lessonPlatform,
       meetingUrl,
       password,
@@ -193,6 +199,7 @@ export class UsersService {
             studentProfile: {
               create: {
                 parentName,
+                balanceCurrency,
                 lessonPlatform,
                 meetingUrl,
               },
@@ -299,7 +306,11 @@ export class UsersService {
                 where: { isActive: true },
                 select: { course: { select: { name: true } } },
               },
-              ...(!hideBalance && { balance: true, coinBalance: true }),
+              ...(!hideBalance && {
+                balance: true,
+                balanceCurrency: true,
+                coinBalance: true,
+              }),
             },
           },
         },
@@ -464,7 +475,15 @@ export class UsersService {
       throw new BadRequestException('Unsupported staff role');
     }
 
-    const { birthDate, roles, login, password, parentName, ...userData } = dto;
+    const {
+      birthDate,
+      roles,
+      login,
+      password,
+      parentName,
+      balanceCurrency,
+      ...userData
+    } = dto;
     const hashedPassword =
       typeof password === 'string'
         ? await bcrypt.hash(password, 10)
@@ -483,11 +502,16 @@ export class UsersService {
           throw new NotFoundException('User not found');
         }
 
-        const hasStudentProfileUpdate = parentName !== undefined;
+        const hasStudentProfileUpdate =
+          parentName !== undefined || balanceCurrency !== undefined;
         if (hasStudentProfileUpdate && !current.studentProfile) {
           throw new BadRequestException(
             'Student fields can only be updated for a student',
           );
+        }
+
+        if (balanceCurrency !== undefined) {
+          await this.assertCurrencyChangeable(tx, id, balanceCurrency);
         }
 
         const accessChanged =
@@ -515,6 +539,7 @@ export class UsersService {
             studentProfile: {
               update: {
                 ...(parentName !== undefined && { parentName }),
+                ...(balanceCurrency !== undefined && { balanceCurrency }),
               },
             },
           }),
@@ -587,6 +612,7 @@ export class UsersService {
             details: {
               ...(dto.isActive !== undefined && { isActive: dto.isActive }),
               ...(roles !== undefined && { roles }),
+              ...(balanceCurrency !== undefined && { balanceCurrency }),
               ...(password !== undefined && { portalCredentialsUpdated: true }),
             },
           },
@@ -597,6 +623,35 @@ export class UsersService {
     );
 
     return UsersService.withRoles(this.withStudentAge(user));
+  }
+
+  /**
+   * Операции и цены занятий не хранят валюту, поэтому сменить её можно только
+   * до первой операции: иначе прошлые суммы поменяли бы смысл.
+   */
+  private async assertCurrencyChangeable(
+    tx: Prisma.TransactionClient,
+    studentId: string,
+    currency: Currency,
+  ) {
+    // та же блокировка, что у списаний и пополнений
+    await tx.$queryRaw(
+      Prisma.sql`SELECT "userId" FROM "student_profiles" WHERE "userId" = ${studentId} FOR UPDATE`,
+    );
+    const student = await tx.studentProfile.findUniqueOrThrow({
+      where: { userId: studentId },
+      select: {
+        balance: true,
+        balanceCurrency: true,
+        _count: { select: { transactions: true } },
+      },
+    });
+    if (student.balanceCurrency === currency) return;
+    if (!student.balance.isZero() || student._count.transactions) {
+      throw new ConflictException(
+        'Balance currency cannot change after the first balance operation',
+      );
+    }
   }
 
   async setLessonPlatform(

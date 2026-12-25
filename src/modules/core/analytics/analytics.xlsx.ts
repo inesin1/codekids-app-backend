@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { DateTime } from 'luxon';
 import { BUSINESS_TIMEZONE } from '../../common/business-time';
+import { CURRENCY_SYMBOLS } from '../../common/currency';
 import {
   AnalyticsReportType,
   AnalyticsSummary,
@@ -31,15 +32,25 @@ export async function createAnalyticsWorkbook(
       { topUps: string | null }
     >;
     summary.addRow(['Проведено занятий', lessonSummary.completedLessonCount]);
-    summary.addRow(['Выручка занятий', Number(lessonSummary.lessonRevenue)]);
+    summary.addRow(['Выручка занятий, ₽', Number(lessonSummary.lessonRevenue)]);
     summary.addRow([
-      'Начислено преподавателям',
+      'Начислено преподавателям, ₽',
       Number(lessonSummary.teacherAccrued),
     ]);
     summary.addRow([
-      'Пополнения баланса',
+      'Пополнения баланса, ₽',
       lessonSummary.topUps == null ? '—' : Number(lessonSummary.topUps),
     ]);
+    for (const item of lessonSummary.otherCurrencies) {
+      const symbol = CURRENCY_SYMBOLS[item.currency];
+      summary.addRow([
+        `Выручка занятий, ${symbol}`,
+        Number(item.lessonRevenue),
+      ]);
+      if (item.topUps != null) {
+        summary.addRow([`Пополнения баланса, ${symbol}`, Number(item.topUps)]);
+      }
+    }
 
     const sheet = workbook.addWorksheet('Занятия');
     sheet.columns = [
@@ -50,11 +61,12 @@ export async function createAnalyticsWorkbook(
       { header: 'Курс', key: 'courseName', width: 28 },
       { header: 'Длительность, мин', key: 'durationMinutes', width: 20 },
       { header: 'Выручка', key: 'price', width: 16 },
-      { header: 'Ставка преподавателя', key: 'teacherRate', width: 22 },
-      { header: 'Премия', key: 'bonusAmount', width: 16 },
+      { header: 'Валюта', key: 'currency', width: 10 },
+      { header: 'Ставка преподавателя, ₽', key: 'teacherRate', width: 22 },
+      { header: 'Премия, ₽', key: 'bonusAmount', width: 16 },
     ];
     sheet.views = [{ state: 'frozen', ySplit: 1 }];
-    sheet.autoFilter = 'A1:I1';
+    sheet.autoFilter = 'A1:J1';
     sheet.getRow(1).font = { bold: true };
     sheet.getColumn('scheduledAt').numFmt = 'dd.mm.yyyy hh:mm';
     sheet.getColumn('completedAt').numFmt = 'dd.mm.yyyy hh:mm';
@@ -71,6 +83,7 @@ export async function createAnalyticsWorkbook(
         row.courseName,
         row.durationMinutes,
         Number(row.price),
+        row.currency,
         row.teacherRate == null ? '' : Number(row.teacherRate),
         Number(row.bonusAmount),
       ]);

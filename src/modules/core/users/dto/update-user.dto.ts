@@ -5,6 +5,7 @@ import {
   IsArray,
   IsBoolean,
   IsDateString,
+  IsEnum,
   IsIn,
   IsNotEmpty,
   IsOptional,
@@ -13,7 +14,7 @@ import {
   MinLength,
   ValidateIf,
 } from 'class-validator';
-import { Role } from '../../../../generated/client';
+import { Currency, Role } from '../../../../generated/client';
 import { CreateUserDto } from './create-user.dto';
 
 export class UpdateUserDto extends PartialType(
@@ -50,4 +51,8 @@ export class UpdateUserDto extends PartialType(
   @IsString()
   @MaxLength(201)
   parentName?: string;
+
+  @ValidateIf((o: UpdateUserDto) => o.balanceCurrency !== undefined)
+  @IsEnum(Currency)
+  balanceCurrency?: Currency;
 }

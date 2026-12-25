@@ -1,5 +1,6 @@
 import { DateTime } from 'luxon';
-import { Prisma } from '../../../generated/client';
+import { Currency, Prisma } from '../../../generated/client';
+import { CURRENCY_SYMBOLS } from '../currency';
 
 /** Экранирует спецсимволы HTML для отправки в Telegram. */
 export const esc = (s: string) =>
@@ -29,6 +30,8 @@ export const formatDate = (d: Date) =>
     .setLocale('ru')
     .toFormat('d MMMM yyyy');
 
-/** Форматирует сумму в рублях. */
-export const money = (v: Prisma.Decimal | number) =>
-  `${Number(v).toLocaleString('ru-RU')} ₽`;
+/** Форматирует сумму; без валюты это рубли, как в выплатах преподавателям. */
+export const money = (
+  v: Prisma.Decimal | number,
+  currency: Currency = Currency.RUB,
+) => `${Number(v).toLocaleString('ru-RU')} ${CURRENCY_SYMBOLS[currency]}`;

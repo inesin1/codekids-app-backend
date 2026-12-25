@@ -1,5 +1,10 @@
-import { BadRequestException } from '@nestjs/common';
-import { LessonPlatform, Role } from '../../../generated/client';
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import {
+  Currency,
+  LessonPlatform,
+  Prisma,
+  Role,
+} from '../../../generated/client';
 import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { UsersService } from './users.service';
@@ -20,7 +25,12 @@ describe('UsersService student access', () => {
   let tx: {
     user: { create: jest.Mock; findUnique: jest.Mock; update: jest.Mock };
     refreshToken: { deleteMany: jest.Mock };
-    studentProfile: { findUnique: jest.Mock; update: jest.Mock };
+    studentProfile: {
+      findUnique: jest.Mock;
+      findUniqueOrThrow: jest.Mock;
+      update: jest.Mock;
+    };
+    $queryRaw: jest.Mock;
   };
   let auditRecord: jest.Mock;
 
@@ -54,7 +64,12 @@ describe('UsersService student access', () => {
         }),
       },
       refreshToken: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
-      studentProfile: { findUnique: jest.fn(), update: jest.fn() },
+      studentProfile: {
+        findUnique: jest.fn(),
+        findUniqueOrThrow: jest.fn(),
+        update: jest.fn(),
+      },
+      $queryRaw: jest.fn().mockResolvedValue([]),
     };
     auditRecord = jest.fn();
     prisma = {
@@ -175,6 +190,78 @@ describe('UsersService student access', () => {
     expect(data).not.toHaveProperty('meetingUrl');
   });
 
+  it('stores the balance currency of a new student in the student profile', async () => {
+    await service.createStudent({
+      firstName: 'Alex',
+      lastName: 'Kid',
+      contacts: [],
+      balanceCurrency: Currency.EUR,
+    });
+
+    const [[{ data }]] = prisma.user.create.mock.calls as unknown as [
+      [{ data: object }],
+    ];
+    expect(data).toMatchObject({
+      studentProfile: { create: { balanceCurrency: 'EUR' } },
+    });
+    expect(data).not.toHaveProperty('balanceCurrency');
+  });
+
+  it('changes the currency of an unused balance under a student lock', async () => {
+    tx.studentProfile.findUniqueOrThrow.mockResolvedValue({
+      balance: new Prisma.Decimal(0),
+      balanceCurrency: Currency.RUB,
+      _count: { transactions: 0 },
+    });
+
+    await service.update('student-1', { balanceCurrency: Currency.KZT });
+
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      tx.studentProfile.findUniqueOrThrow.mock.invocationCallOrder[0],
+    );
+    const [[args]] = tx.user.update.mock.calls as unknown as [
+      [{ data: object }],
+    ];
+    expect(args.data).toMatchObject({
+      studentProfile: { update: { balanceCurrency: 'KZT' } },
+    });
+    expect(auditRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ details: { balanceCurrency: 'KZT' } }),
+      tx,
+    );
+  });
+
+  it.each([
+    ['has balance operations', '0', 1],
+    ['is not zero', '100', 0],
+  ])(
+    'refuses to change the currency when the balance %s',
+    async (_, balance, transactions) => {
+      tx.studentProfile.findUniqueOrThrow.mockResolvedValue({
+        balance: new Prisma.Decimal(balance),
+        balanceCurrency: Currency.RUB,
+        _count: { transactions },
+      });
+
+      await expect(
+        service.update('student-1', { balanceCurrency: Currency.USD }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(tx.user.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it('accepts the unchanged currency of a used balance', async () => {
+    tx.studentProfile.findUniqueOrThrow.mockResolvedValue({
+      balance: new Prisma.Decimal(100),
+      balanceCurrency: Currency.USD,
+      _count: { transactions: 3 },
+    });
+
+    await service.update('student-1', { balanceCurrency: Currency.USD });
+
+    expect(tx.user.update).toHaveBeenCalled();
+  });
+
   it('creates a student without login credentials and normalizes contacts', async () => {
     const result = await service.createStudent({
       firstName: 'Alex',
@@ -280,12 +367,14 @@ describe('UsersService student access', () => {
     ];
     const teacherProjection = teacherArgs.include.studentProfile.select;
     expect(teacherProjection).not.toHaveProperty('balance');
+    expect(teacherProjection).not.toHaveProperty('balanceCurrency');
     expect(teacherProjection).not.toHaveProperty('coinBalance');
     expect(teacherArgs.include.teacherProfile).toEqual({
       select: { userId: true },
     });
     const staffProjection = staffArgs.include.studentProfile.select;
     expect(staffProjection.balance).toBe(true);
+    expect(staffProjection.balanceCurrency).toBe(true);
     expect(staffProjection.coinBalance).toBe(true);
   });
 
