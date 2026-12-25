@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { DateTime } from 'luxon';
 import {
+  Currency,
   LessonStatus,
   NotificationType,
   PayoutStatus,
@@ -78,6 +79,25 @@ const SHOP_ORDER_STATUSES = {
 };
 
 const SHOP_COUNTRIES = { RU: 'Россия', BY: 'Беларусь', KZ: 'Казахстан' };
+
+const BALANCE_LOW_TITLES = {
+  WEEK: '💳 <b>Баланса не хватит на занятия ближайших 7 дней</b>',
+  TWO_DAYS: '💳 <b>Через 2 дня занятие, на которое не хватает баланса</b>',
+  DAY: '⚠️ <b>Скоро занятие, на которое не хватает баланса</b>',
+};
+
+export type BalanceLowEvent = {
+  studentId: string;
+  student: { firstName: string; lastName: string };
+  currency: Currency;
+  balance: Prisma.Decimal;
+  lessonCount: number;
+  total: Prisma.Decimal; // стоимость занятий за 7 дней
+  shortfall: Prisma.Decimal;
+  firstUnpaidAt: Date;
+  periodKey: string; // меняется с каждым пополнением
+  stage: keyof typeof BALANCE_LOW_TITLES;
+};
 
 type LessonHeader = {
   scheduledAt: Date;
@@ -498,9 +518,9 @@ export class TelegramNotifier {
               ? '✅ <b>Выплата произведена</b>'
               : '💰 <b>Начислена выплата</b>',
             `Период: ${formatDate(payout.periodStart)} — ${formatDate(periodEnd)}`,
-            `Занятия: ${money(payout.basePay)}`,
-            `Премии за отчёты: ${money(payout.bonusPay)}`,
-            `<b>Итого: ${money(payout.totalPay)}</b>`,
+            `Занятия: ${money(payout.basePay, payout.currency)}`,
+            `Премии за отчёты: ${money(payout.bonusPay, payout.currency)}`,
+            `<b>Итого: ${money(payout.totalPay, payout.currency)}</b>`,
           ].join('\n'),
         },
         db,
@@ -563,6 +583,63 @@ export class TelegramNotifier {
         );
       }
     });
+  }
+
+  /**
+   * Предупреждает сотрудников, что баланса не хватит. В группу ученика не пишет:
+   * там преподаватель, а баланс от него скрыт.
+   */
+  async balanceLow(event: BalanceLowEvent) {
+    const staff = await this.prisma.user.findMany({
+      where: {
+        isActive: true,
+        telegramChatId: { not: null },
+        staffRoles: { hasSome: [Role.ADMIN, Role.MANAGER] },
+      },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    });
+    const sum = (value: Prisma.Decimal) => money(value, event.currency);
+    const text = [
+      BALANCE_LOW_TITLES[event.stage],
+      `👤 ${fullName(event.student)}`,
+      `Баланс: ${sum(event.balance)}`,
+      `Занятий за 7 дней: ${event.lessonCount} на ${sum(event.total)}`,
+      `Не хватает: <b>${sum(event.shortfall)}</b>`,
+      `🗓 Первое неоплаченное: ${formatDateTime(event.firstUnpaidAt)} (МСК)`,
+      '',
+      ...(event.stage === 'DAY'
+        ? ['Реши: провести занятие в долг или перенести.']
+        : [
+            'Текст для родителя:',
+            `<code>${this.balanceLowParentText(event)}</code>`,
+          ]),
+    ].join('\n');
+
+    for (const { id } of staff) {
+      await this.telegram.enqueue({
+        recipient: { kind: TelegramRecipientKind.USER, id },
+        occurrenceKey: `${event.periodKey}:${event.stage}`,
+        type: NotificationType.BALANCE_LOW,
+        entityId: event.studentId,
+        text,
+      });
+    }
+  }
+
+  private balanceLowParentText(event: BalanceLowEvent) {
+    const sum = (value: Prisma.Decimal) => money(value, event.currency);
+    return [
+      event.stage === 'TWO_DAYS'
+        ? 'Здравствуйте! Напоминаем об оплате занятий.'
+        : 'Здравствуйте!',
+      `Ученик: ${fullName(event.student)}.`,
+      event.balance.isNegative()
+        ? `Задолженность: ${sum(event.balance.abs())},`
+        : `Остаток на балансе: ${sum(event.balance)},`,
+      `занятия на ближайшие 7 дней стоят ${sum(event.total)}.`,
+      `Пожалуйста, пополните баланс на ${sum(event.shortfall)}, чтобы занятия шли по расписанию.`,
+    ].join(' ');
   }
 
   /** Сохраняет событие в транзакции либо логирует ошибку старого вызова без транзакции. */

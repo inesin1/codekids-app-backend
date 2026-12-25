@@ -16,6 +16,7 @@ import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { TelegramNotifier } from '../../src/modules/common/telegram/telegram.notifier';
 import { TelegramService } from '../../src/modules/common/telegram/telegram.service';
 import { AuditService } from '../../src/modules/common/audit/audit.service';
+import { BalanceForecastService } from '../../src/modules/core/lessons/balance-forecast.service';
 import { LessonsService } from '../../src/modules/core/lessons/lessons.service';
 import { LessonsController } from '../../src/modules/core/lessons/lessons.controller';
 import { MaterialsService } from '../../src/modules/core/lessons/materials.service';
@@ -200,6 +201,10 @@ describe('student-owned portal resources with PostgreSQL', () => {
       prisma,
       audit as unknown as AuditService,
       notifier as unknown as TelegramNotifier,
+      new BalanceForecastService(
+        prisma,
+        notifier as unknown as TelegramNotifier,
+      ),
     );
     lessonsController = new LessonsController(
       lessons,

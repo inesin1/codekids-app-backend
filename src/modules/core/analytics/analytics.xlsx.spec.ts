@@ -9,6 +9,7 @@ describe('createAnalyticsWorkbook date handling', () => {
       lessonRevenue: '20',
       teacherAccrued: '16',
       topUps: null,
+      otherCurrencies: [],
     };
     const data: AnalyticsRow[] = [
       lesson('date', new Date('2026-06-01T09:00:00.000Z')),
@@ -34,12 +35,63 @@ describe('createAnalyticsWorkbook date handling', () => {
     );
   });
 
+  it('labels every amount with its currency', async () => {
+    const workbook = await loadWorkbook(
+      await createAnalyticsWorkbook(
+        'lessons',
+        {
+          completedLessonCount: 2,
+          lessonRevenue: '10',
+          teacherAccrued: '16',
+          topUps: '15',
+          otherCurrencies: [
+            {
+              currency: 'EUR',
+              lessonRevenue: '20',
+              teacherAccrued: '7',
+              topUps: '40',
+            },
+          ],
+        },
+        [
+          lesson('rub', '2026-06-01T09:00:00.000Z'),
+          { ...lesson('eur', '2026-06-02T09:00:00.000Z'), currency: 'EUR' },
+        ],
+        '2026-06-01',
+        '2026-06-30',
+      ),
+    );
+
+    const summary = new Map<unknown, unknown>();
+    workbook.getWorksheet('Итоги')!.eachRow((row) => {
+      summary.set(row.getCell(1).value, row.getCell(2).value);
+    });
+    expect(summary.get('Выручка занятий, ₽')).toBe(10);
+    expect(summary.get('Пополнения баланса, ₽')).toBe(15);
+    expect(summary.get('Выручка занятий, €')).toBe(20);
+    expect(summary.get('Пополнения баланса, €')).toBe(40);
+    expect(summary.get('Начислено преподавателям, ₽')).toBe(16);
+    expect(summary.get('Начислено преподавателям, €')).toBe(7);
+
+    const sheet = workbook.getWorksheet('Занятия')!;
+    const currencyColumn = (sheet.getRow(1).values as unknown[]).indexOf(
+      'Валюта',
+    );
+    expect(sheet.getRow(2).getCell(currencyColumn).value).toBe('RUB');
+    expect(sheet.getRow(3).getCell(currencyColumn).value).toBe('EUR');
+    const rateColumn = (sheet.getRow(1).values as unknown[]).indexOf(
+      'Валюта ставки и премии',
+    );
+    expect(sheet.getRow(2).getCell(rateColumn).value).toBe('KZT');
+  });
+
   it('exports payout dates and exclusive period ends from Date objects and ISO strings', async () => {
     const summary = {
       payoutCount: 2,
       totalPayout: '20',
       paidPayout: '20',
       pendingPayout: '0',
+      otherCurrencies: [],
     };
     const data: AnalyticsRow[] = [
       payout('date', {
@@ -66,13 +118,14 @@ describe('createAnalyticsWorkbook date handling', () => {
     const sheet = workbook.getWorksheet('Выплаты')!;
 
     for (const row of [2, 3]) {
+      expect(sheet.getCell(`G${row}`).value).toBe('EUR');
       expect(sheet.getCell(`B${row}`).value).toEqual(
         businessExcelDate(2026, 7, 1),
       );
       expect(sheet.getCell(`C${row}`).value).toEqual(
         businessExcelDate(2026, 7, 31, 23, 59, 59, 999),
       );
-      expect(sheet.getCell(`H${row}`).value).toEqual(
+      expect(sheet.getCell(`I${row}`).value).toEqual(
         businessExcelDate(2026, 7, 3, 12, 15),
       );
     }
@@ -111,7 +164,9 @@ function lesson(id: string, completedAt: Date | string) {
     courseName: 'Math',
     durationMinutes: 60,
     price: '10',
+    currency: 'RUB',
     teacherRate: '8',
+    teacherRateCurrency: 'KZT',
     bonusAmount: '0',
   };
 }
@@ -131,6 +186,7 @@ function payout(
     basePay: '10',
     bonusPay: '0',
     totalPay: '10',
+    currency: 'EUR',
     status: 'PAID',
   };
 }

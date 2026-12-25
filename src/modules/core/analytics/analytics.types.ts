@@ -1,4 +1,4 @@
-import { PayoutStatus } from '../../../generated/client';
+import { Currency, PayoutStatus } from '../../../generated/client';
 
 export type AnalyticsReportType = 'lessons' | 'payouts';
 
@@ -13,15 +13,27 @@ export type AnalyticsQuery = {
 export type AnalyticsSummary =
   | {
       completedLessonCount: number;
-      lessonRevenue: string;
-      teacherAccrued: string;
-      topUps: string | null;
+      lessonRevenue: string; // в рублях
+      teacherAccrued: string; // в рублях
+      topUps: string | null; // в рублях
+      otherCurrencies: Array<{
+        currency: Currency;
+        lessonRevenue: string;
+        teacherAccrued: string;
+        topUps: string | null;
+      }>;
     }
   | {
       payoutCount: number;
-      totalPayout: string;
-      paidPayout: string;
-      pendingPayout: string;
+      totalPayout: string; // в рублях
+      paidPayout: string; // в рублях
+      pendingPayout: string; // в рублях
+      otherCurrencies: Array<{
+        currency: Currency;
+        totalPayout: string;
+        paidPayout: string;
+        pendingPayout: string;
+      }>;
     };
 
 export type AnalyticsRow = Record<

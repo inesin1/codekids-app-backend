@@ -35,7 +35,7 @@ enum ShopCountry {
 
 enum ShopProductType {
   GENERAL
-  FREE_LESSON // при выдаче пополняет рублёвый баланс на цену урока
+  FREE_LESSON // при выдаче пополняет баланс на цену урока в валюте ученика
 }
 
 model ShopProduct {

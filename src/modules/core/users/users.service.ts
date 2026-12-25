@@ -6,8 +6,13 @@ import {
 } from '@nestjs/common';
 import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { Prisma, Role, TelegramRecipientKind } from '../../../generated/client';
-import { CreateUserDto } from './dto/create-user.dto';
+import {
+  Currency,
+  Prisma,
+  Role,
+  TelegramRecipientKind,
+} from '../../../generated/client';
+import { CreateTeacherDto } from './dto/create-teacher.dto';
 import { CreateStudentDto } from './dto/create-student.dto';
 import { CreateStaffDto } from './dto/create-staff.dto';
 import { LessonPlatformDto } from './dto/lesson-platform.dto';
@@ -148,10 +153,10 @@ export class UsersService {
     }
   }
 
-  async createTeacher(dto: CreateUserDto) {
-    this.assertCredentialPair(dto.login, dto.password, true);
-    const { birthDate, ...userData } = dto;
-    const hashedPassword = await bcrypt.hash(dto.password, 10);
+  async createTeacher(dto: CreateTeacherDto) {
+    const { payoutCurrency, birthDate, ...userData } = dto;
+    this.assertCredentialPair(userData.login, userData.password, true);
+    const hashedPassword = await bcrypt.hash(userData.password, 10);
     const user = await this.withLoginConflict(() =>
       this.prisma.$transaction(async (tx) => {
         const created = await tx.user.create({
@@ -160,7 +165,7 @@ export class UsersService {
             login: userData.login.trim(),
             contacts: this.normalizeContacts(userData.contacts),
             password: hashedPassword,
-            teacherProfile: { create: {} },
+            teacherProfile: { create: { payoutCurrency } },
             ...(birthDate && { birthDate: new Date(birthDate) }),
           },
           include: UsersService.profileExists,
@@ -177,6 +182,7 @@ export class UsersService {
     const {
       birthDate,
       parentName,
+      balanceCurrency,
       lessonPlatform,
       meetingUrl,
       password,
@@ -195,6 +201,7 @@ export class UsersService {
             studentProfile: {
               create: {
                 parentName,
+                balanceCurrency,
                 lessonPlatform,
                 meetingUrl,
               },
@@ -302,7 +309,11 @@ export class UsersService {
                 where: { isActive: true },
                 select: { course: { select: { name: true } } },
               },
-              ...(!hideBalance && { balance: true, coinBalance: true }),
+              ...(!hideBalance && {
+                balance: true,
+                balanceCurrency: true,
+                coinBalance: true,
+              }),
             },
           },
         },
@@ -332,7 +343,10 @@ export class UsersService {
     const [teachers, total] = await Promise.all([
       this.prisma.user.findMany({
         where,
-        include: UsersService.profileExists,
+        include: {
+          ...UsersService.profileExists,
+          teacherProfile: { select: { userId: true, payoutCurrency: true } },
+        },
         orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
         ...paginationArgs(query),
       }),
@@ -467,7 +481,16 @@ export class UsersService {
       throw new BadRequestException('Unsupported staff role');
     }
 
-    const { birthDate, roles, login, password, parentName, ...userData } = dto;
+    const {
+      birthDate,
+      roles,
+      login,
+      password,
+      parentName,
+      balanceCurrency,
+      payoutCurrency,
+      ...userData
+    } = dto;
     const hashedPassword =
       typeof password === 'string'
         ? await bcrypt.hash(password, 10)
@@ -480,17 +503,29 @@ export class UsersService {
           select: {
             isActive: true,
             studentProfile: { select: { userId: true } },
+            teacherProfile: { select: { userId: true } },
           },
         });
         if (!current) {
           throw new NotFoundException('User not found');
         }
 
-        const hasStudentProfileUpdate = parentName !== undefined;
+        const hasStudentProfileUpdate =
+          parentName !== undefined || balanceCurrency !== undefined;
         if (hasStudentProfileUpdate && !current.studentProfile) {
           throw new BadRequestException(
             'Student fields can only be updated for a student',
           );
+        }
+
+        if (payoutCurrency !== undefined && !current.teacherProfile) {
+          throw new BadRequestException(
+            'payoutCurrency can only be updated for a teacher',
+          );
+        }
+
+        if (balanceCurrency !== undefined) {
+          await this.assertCurrencyChangeable(tx, id, balanceCurrency);
         }
 
         const accessChanged =
@@ -514,10 +549,15 @@ export class UsersService {
           ...(roles?.includes(Role.TEACHER) && {
             teacherProfile: { upsert: { create: {}, update: {} } },
           }),
+          // проведённые занятия хранят свою валюту, поэтому менять можно всегда
+          ...(payoutCurrency !== undefined && {
+            teacherProfile: { update: { payoutCurrency } },
+          }),
           ...(hasStudentProfileUpdate && {
             studentProfile: {
               update: {
                 ...(parentName !== undefined && { parentName }),
+                ...(balanceCurrency !== undefined && { balanceCurrency }),
               },
             },
           }),
@@ -590,6 +630,8 @@ export class UsersService {
             details: {
               ...(dto.isActive !== undefined && { isActive: dto.isActive }),
               ...(roles !== undefined && { roles }),
+              ...(balanceCurrency !== undefined && { balanceCurrency }),
+              ...(payoutCurrency !== undefined && { payoutCurrency }),
               ...(password !== undefined && { portalCredentialsUpdated: true }),
             },
           },
@@ -600,6 +642,35 @@ export class UsersService {
     );
 
     return UsersService.withRoles(this.withStudentAge(user));
+  }
+
+  /**
+   * Операции и цены занятий не хранят валюту, поэтому сменить её можно только
+   * до первой операции: иначе прошлые суммы поменяли бы смысл.
+   */
+  private async assertCurrencyChangeable(
+    tx: Prisma.TransactionClient,
+    studentId: string,
+    currency: Currency,
+  ) {
+    // та же блокировка, что у списаний и пополнений
+    await tx.$queryRaw(
+      Prisma.sql`SELECT "userId" FROM "student_profiles" WHERE "userId" = ${studentId} FOR UPDATE`,
+    );
+    const student = await tx.studentProfile.findUniqueOrThrow({
+      where: { userId: studentId },
+      select: {
+        balance: true,
+        balanceCurrency: true,
+        _count: { select: { transactions: true } },
+      },
+    });
+    if (student.balanceCurrency === currency) return;
+    if (!student.balance.isZero() || student._count.transactions) {
+      throw new ConflictException(
+        'Balance currency cannot change after the first balance operation',
+      );
+    }
   }
 
   async setLessonPlatform(

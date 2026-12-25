@@ -203,6 +203,7 @@ function result(): AnalyticsJobResult {
       lessonRevenue: '22.2',
       teacherAccrued: '18.2',
       topUps: null,
+      otherCurrencies: [],
     },
     data: [
       { id: 'b', price: '10.10' },

@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  Currency,
   LessonReportStatus,
   LessonStatus,
   Prisma,
@@ -64,9 +65,11 @@ describe('ReportsService', () => {
         get: (key: string) =>
           key === 'BONUS_AMOUNT'
             ? '0.10'
-            : key === 'BONUS_WINDOW_HOURS'
-              ? '24'
-              : undefined,
+            : key === 'BONUS_AMOUNT_EUR'
+              ? '0.02'
+              : key === 'BONUS_WINDOW_HOURS'
+                ? '24'
+                : undefined,
       } as ConfigService,
     );
   });
@@ -136,6 +139,7 @@ describe('ReportsService', () => {
           status: LessonStatus.COMPLETED,
           completedAt,
           scheduledAt,
+          teacherRateCurrency: Currency.RUB,
         },
       });
     tx.lessonReport.update.mockResolvedValue({ id: 'r1' });
@@ -177,6 +181,40 @@ describe('ReportsService', () => {
     );
   });
 
+  it.each([
+    ['the amount set for the currency', Currency.EUR, true, '0.02'],
+    ['nothing when the currency has no amount', Currency.USD, false, undefined],
+  ])('awards %s', async (_, teacherRateCurrency, applied, amount) => {
+    tx.$queryRaw
+      .mockResolvedValueOnce([{ userId: 't1' }])
+      .mockResolvedValueOnce([]);
+    tx.lessonReport.findUnique
+      .mockResolvedValueOnce({ id: 'r1', lesson: { teacherId: 't1' } })
+      .mockResolvedValueOnce({
+        id: 'r1',
+        status: LessonReportStatus.DRAFT,
+        submittedAt: null,
+        bonusApplied: false,
+        bonusAmount: null,
+        lesson: {
+          teacherId: 't1',
+          status: LessonStatus.COMPLETED,
+          completedAt,
+          scheduledAt,
+          teacherRateCurrency,
+        },
+      });
+    tx.lessonReport.update.mockResolvedValue({ id: 'r1' });
+
+    await service.submit('l1');
+
+    const [[{ data }]] = tx.lessonReport.update.mock.calls as unknown as [
+      [{ data: { bonusApplied: boolean; bonusAmount?: Prisma.Decimal } }],
+    ];
+    expect(data.bonusApplied).toBe(applied);
+    expect(data.bonusAmount?.toString()).toBe(amount);
+  });
+
   it('does not award a first-submission bonus after a payout finalized its period', async () => {
     tx.$queryRaw
       .mockResolvedValueOnce([{ userId: 't1' }])
@@ -197,6 +235,7 @@ describe('ReportsService', () => {
           status: LessonStatus.COMPLETED,
           completedAt,
           scheduledAt,
+          teacherRateCurrency: Currency.RUB,
         },
       });
     tx.payout.findFirst.mockResolvedValue({ id: 'p1' });
@@ -403,7 +442,12 @@ describe('ReportsService', () => {
           audit as unknown as AuditService,
           notifier as unknown as TelegramNotifier,
           {
-            get: (key: string) => (key === 'BONUS_AMOUNT' ? '-0.01' : '24'),
+            get: (key: string) =>
+              key === 'BONUS_AMOUNT'
+                ? '-0.01'
+                : key === 'BONUS_WINDOW_HOURS'
+                  ? '24'
+                  : undefined,
           } as ConfigService,
         ),
     ).toThrow('BONUS_AMOUNT must be a non-negative decimal');
@@ -417,7 +461,12 @@ describe('ReportsService', () => {
           audit as unknown as AuditService,
           notifier as unknown as TelegramNotifier,
           {
-            get: (key: string) => (key === 'BONUS_AMOUNT' ? '0.10' : 'NaN'),
+            get: (key: string) =>
+              key === 'BONUS_AMOUNT'
+                ? '0.10'
+                : key === 'BONUS_WINDOW_HOURS'
+                  ? 'NaN'
+                  : undefined,
           } as ConfigService,
         ),
     ).toThrow('BONUS_WINDOW_HOURS must be a non-negative finite number');

@@ -19,6 +19,7 @@ import {
 import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { TelegramNotifier } from '../../common/telegram/telegram.notifier';
+import { BalanceForecastService } from './balance-forecast.service';
 import { CreateLessonDto } from './dto/create-lesson.dto';
 import { UpdateLessonDto } from './dto/update-lesson.dto';
 import { GenerateLessonsDto } from './dto/generate-lessons.dto';
@@ -41,6 +42,7 @@ const lessonInclude = {
   student: {
     select: {
       userId: true,
+      balanceCurrency: true, // валюта цены занятия
       lessonPlatform: true,
       meetingUrl: true,
       user: { omit: { password: true } },
@@ -73,6 +75,7 @@ export class LessonsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly notifier: TelegramNotifier,
+    private readonly balanceForecast: BalanceForecastService,
   ) {}
 
   async create(dto: CreateLessonDto) {
@@ -452,6 +455,12 @@ export class LessonsService {
   }
 
   async complete(id: string) {
+    const lesson = await this.completeAndCharge(id);
+    await this.balanceForecast.checkStudent(lesson.studentId);
+    return lesson;
+  }
+
+  private async completeAndCharge(id: string) {
     try {
       return await this.prisma.$transaction(async (tx) => {
         const initial = await tx.lesson.findUnique({
@@ -479,6 +488,7 @@ export class LessonsService {
             enrollment: {
               select: { lessonPrice: true, teacherRate: true },
             },
+            teacher: { select: { payoutCurrency: true } },
           },
         });
         if (!lesson) throw new NotFoundException('Lesson not found');
@@ -504,6 +514,7 @@ export class LessonsService {
             completedAt,
             price,
             teacherRate,
+            teacherRateCurrency: lesson.teacher.payoutCurrency,
           },
         });
         if (!transition.count) {
@@ -544,6 +555,7 @@ export class LessonsService {
             details: {
               price: price.toString(),
               teacherRate: teacherRate.toString(),
+              teacherRateCurrency: lesson.teacher.payoutCurrency,
             },
           },
           tx,

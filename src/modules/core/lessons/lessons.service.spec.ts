@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import {
+  Currency,
   LessonReportStatus,
   LessonStatus,
   Prisma,
@@ -8,6 +9,7 @@ import {
 import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { TelegramNotifier } from '../../common/telegram/telegram.notifier';
+import { BalanceForecastService } from './balance-forecast.service';
 import { LessonsService } from './lessons.service';
 import { studentLessonSelect } from './student-select';
 
@@ -63,12 +65,14 @@ describe('LessonsService', () => {
     };
   };
   let audit: { record: jest.Mock };
+  const balanceForecast = { checkStudent: jest.fn() };
   let notifier: {
     lessonCanceled: jest.Mock;
     lessonRescheduled: jest.Mock;
   };
 
   beforeEach(() => {
+    balanceForecast.checkStudent.mockReset().mockResolvedValue(undefined);
     tx = {
       $queryRaw: jest.fn(),
       lesson: {
@@ -122,6 +126,7 @@ describe('LessonsService', () => {
       prisma as unknown as PrismaService,
       audit as unknown as AuditService,
       notifier as unknown as TelegramNotifier,
+      balanceForecast as unknown as BalanceForecastService,
     );
   });
 
@@ -138,6 +143,7 @@ describe('LessonsService', () => {
         .mockResolvedValueOnce({
           ...scheduledLesson,
           enrollment: { lessonPrice, teacherRate },
+          teacher: { payoutCurrency: Currency.EUR },
         });
       tx.lesson.findUniqueOrThrow.mockResolvedValue({
         ...scheduledLesson,
@@ -166,6 +172,7 @@ describe('LessonsService', () => {
           status: LessonStatus;
           price: Prisma.Decimal;
           teacherRate: Prisma.Decimal;
+          teacherRateCurrency: Currency;
         };
       }>(tx.lesson.updateMany);
       expect(completion.where).toEqual({
@@ -175,6 +182,7 @@ describe('LessonsService', () => {
       expect(completion.data.status).toBe(LessonStatus.COMPLETED);
       expect(completion.data.price.toString()).toBe('100.25');
       expect(completion.data.teacherRate.toString()).toBe('50.1');
+      expect(completion.data.teacherRateCurrency).toBe('EUR');
       expect(tx.studentProfile.update).toHaveBeenCalledWith({
         where: { userId: 's1' },
         data: { balance: new Prisma.Decimal('399.75') },
@@ -199,6 +207,26 @@ describe('LessonsService', () => {
         expect.objectContaining({ action: 'lesson.completed' }),
         tx,
       );
+    });
+
+    it('checks the upcoming balance only after the charge is committed', async () => {
+      arrangeScheduledLesson(new Prisma.Decimal(100), new Prisma.Decimal(50));
+      let committed = false;
+      prisma.$transaction.mockImplementation(
+        async (callback: (db: typeof tx) => unknown) => {
+          const result = await callback(tx);
+          committed = true;
+          return result;
+        },
+      );
+      balanceForecast.checkStudent.mockImplementation(() => {
+        expect(committed).toBe(true);
+        return Promise.resolve();
+      });
+
+      await service.complete('l1');
+
+      expect(balanceForecast.checkStudent).toHaveBeenCalledWith('s1');
     });
 
     it('completes a zero-price trial without writing a charge', async () => {

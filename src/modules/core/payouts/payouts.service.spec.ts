@@ -3,7 +3,7 @@ import {
   ConflictException,
   NotFoundException,
 } from '@nestjs/common';
-import { PayoutStatus, Prisma } from '../../../generated/client';
+import { Currency, PayoutStatus, Prisma } from '../../../generated/client';
 import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { TelegramNotifier } from '../../common/telegram/telegram.notifier';
@@ -37,7 +37,9 @@ describe('PayoutsService.calculate', () => {
   beforeEach(() => {
     jest.useFakeTimers().setSystemTime(now);
     tx = {
-      $queryRaw: jest.fn().mockResolvedValue([{ userId: 't1' }]),
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValue([{ userId: 't1', payoutCurrency: Currency.RUB }]),
       payout: {
         findFirst: jest.fn(),
         create: jest.fn(),
@@ -76,7 +78,7 @@ describe('PayoutsService.calculate', () => {
     const events: string[] = [];
     tx.$queryRaw.mockImplementation(() => {
       events.push('teacher-lock');
-      return Promise.resolve([{ userId: 't1' }]);
+      return Promise.resolve([{ userId: 't1', payoutCurrency: Currency.RUB }]);
     });
     tx.payout.findFirst.mockImplementation(() => {
       events.push('overlap-check');
@@ -89,6 +91,7 @@ describe('PayoutsService.calculate', () => {
           scheduledAt: new Date('2026-06-15T10:00:00.000Z'),
           completedAt: new Date('2026-07-02T10:00:00.000Z'),
           teacherRate: new Prisma.Decimal('100.10'),
+          teacherRateCurrency: Currency.RUB,
           report: {
             bonusApplied: true,
             bonusAmount: new Prisma.Decimal('0.25'),
@@ -98,6 +101,7 @@ describe('PayoutsService.calculate', () => {
           scheduledAt: new Date('2026-06-16T10:00:00.000Z'),
           completedAt: new Date('2026-06-16T10:00:00.000Z'),
           teacherRate: new Prisma.Decimal('0.20'),
+          teacherRateCurrency: Currency.RUB,
           report: null,
         },
       ]);
@@ -153,6 +157,56 @@ describe('PayoutsService.calculate', () => {
     expect(notifier.payoutChanged).toHaveBeenCalledWith('p1', tx);
   });
 
+  const paidLesson = (id: string, teacherRateCurrency: Currency) => ({
+    id,
+    scheduledAt: new Date('2026-06-15T10:00:00.000Z'),
+    completedAt: new Date('2026-06-15T11:00:00.000Z'),
+    teacherRate: new Prisma.Decimal('10'),
+    teacherRateCurrency,
+    report: null,
+  });
+
+  it('saves a payout in the currency of its lessons', async () => {
+    tx.$queryRaw.mockResolvedValue([
+      { userId: 't1', payoutCurrency: Currency.RUB },
+    ]);
+    tx.lesson.findMany.mockResolvedValue([paidLesson('l1', Currency.EUR)]);
+
+    await expect(service.preview(dto)).resolves.toMatchObject({
+      currency: 'EUR',
+      totalPay: '10',
+    });
+    await service.calculate(dto);
+
+    expect(tx.payout.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ currency: 'EUR' }) as unknown,
+      }),
+    );
+  });
+
+  it('refuses to add up lessons in different currencies', async () => {
+    tx.lesson.findMany.mockResolvedValue([
+      paidLesson('l1', Currency.RUB),
+      paidLesson('l2', Currency.EUR),
+    ]);
+
+    await expect(service.calculate(dto)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(tx.payout.create).not.toHaveBeenCalled();
+  });
+
+  it('uses the current teacher currency for a period without lessons', async () => {
+    tx.$queryRaw.mockResolvedValue([
+      { userId: 't1', payoutCurrency: Currency.KZT },
+    ]);
+
+    await expect(service.preview(dto)).resolves.toMatchObject({
+      currency: 'KZT',
+    });
+  });
+
   it('uses the half-open scheduled lesson interval [start, end)', async () => {
     await service.calculate(dto);
 
@@ -189,6 +243,7 @@ describe('PayoutsService.calculate', () => {
         scheduledAt: new Date('2026-10-02T09:30:00.000Z'),
         completedAt: new Date('2026-10-02T09:30:00.000Z'),
         teacherRate: new Prisma.Decimal('100'),
+        teacherRateCurrency: Currency.RUB,
         report: null,
       },
     ]);

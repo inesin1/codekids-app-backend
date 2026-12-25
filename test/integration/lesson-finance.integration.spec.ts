@@ -1,10 +1,14 @@
 import { ConfigService } from '@nestjs/config';
 import { ClsService } from 'nestjs-cls';
 import { randomUUID } from 'node:crypto';
-import { DayOfWeek, LessonStatus } from '../../src/generated/client';
+import { Currency, DayOfWeek, LessonStatus } from '../../src/generated/client';
 import { AuditService } from '../../src/modules/common/audit/audit.service';
 import { PrismaService } from '../../src/modules/common/prisma/prisma.service';
-import { TelegramNotifier } from '../../src/modules/common/telegram/telegram.notifier';
+import {
+  BalanceLowEvent,
+  TelegramNotifier,
+} from '../../src/modules/common/telegram/telegram.notifier';
+import { BalanceForecastService } from '../../src/modules/core/lessons/balance-forecast.service';
 import { LessonsService } from '../../src/modules/core/lessons/lessons.service';
 import { ReportsService } from '../../src/modules/core/lessons/reports.service';
 import { PayoutsService } from '../../src/modules/core/payouts/payouts.service';
@@ -18,6 +22,7 @@ describe('Lesson transitions, balances and payouts with PostgreSQL', () => {
   let courseId: string;
   let enrollmentIds: string[];
   const notifier = {
+    balanceLow: jest.fn().mockResolvedValue(undefined),
     lessonCanceled: jest.fn().mockResolvedValue(undefined),
     lessonRescheduled: jest.fn().mockResolvedValue(undefined),
     payoutChanged: jest.fn().mockResolvedValue(undefined),
@@ -36,6 +41,10 @@ describe('Lesson transitions, balances and payouts with PostgreSQL', () => {
       prisma,
       audit,
       notifier as unknown as TelegramNotifier,
+      new BalanceForecastService(
+        prisma,
+        notifier as unknown as TelegramNotifier,
+      ),
     );
   });
 
@@ -140,9 +149,51 @@ describe('Lesson transitions, balances and payouts with PostgreSQL', () => {
     });
   }
 
+  it('reports a shortfall of the next seven days after a charge', async () => {
+    await prisma.studentProfile.update({
+      where: { userId: studentId },
+      data: { balance: '150.00', balanceCurrency: Currency.EUR },
+    });
+    const now = Date.now();
+    const day = 24 * 60 * 60 * 1000;
+    const schedule = (scheduledAt: Date, status?: LessonStatus) =>
+      prisma.lesson.create({
+        data: {
+          enrollmentId: enrollmentIds[0],
+          teacherId: teacherIds[0],
+          studentId,
+          scheduledAt,
+          status,
+        },
+      });
+    const unpaid = await schedule(new Date(now + 4 * day));
+    await schedule(new Date(now + 3 * day), LessonStatus.CANCELED);
+    await schedule(new Date(now + 9 * day));
+    const completed = await lesson();
+
+    await service.complete(completed.id);
+
+    expect(notifier.balanceLow).toHaveBeenCalledTimes(1);
+    const [[forecast]] = notifier.balanceLow.mock.calls as unknown as [
+      [BalanceLowEvent],
+    ];
+    expect(forecast).toMatchObject({
+      studentId,
+      currency: Currency.EUR,
+      lessonCount: 1,
+      firstUnpaidAt: unpaid.scheduledAt,
+      periodKey: 'start',
+      stage: 'WEEK',
+    });
+    expect(forecast.balance.toString()).toBe('49.75');
+    expect(forecast.total.toString()).toBe('100.25');
+    expect(forecast.shortfall.toString()).toBe('50.5');
+  });
+
   function config(hours = '24') {
     return {
-      get: (key: string) => (key === 'BONUS_AMOUNT' ? '12.35' : hours),
+      get: (key: string) =>
+        ({ BONUS_AMOUNT: '12.35', BONUS_WINDOW_HOURS: hours })[key],
     } as unknown as ConfigService;
   }
 
@@ -241,6 +292,53 @@ describe('Lesson transitions, balances and payouts with PostgreSQL', () => {
         where: { entityId: saved.id, action: 'payout.paid' },
       }),
     ).toBe(1);
+  });
+
+  it('keeps past rates in their currency when the teacher currency changes', async () => {
+    const complete = async (scheduledAt: string) => {
+      const row = await lesson();
+      await prisma.lesson.update({
+        where: { id: row.id },
+        data: { scheduledAt: new Date(scheduledAt) },
+      });
+      await service.complete(row.id);
+      // окно премии уже закрыто
+      return prisma.lesson.update({
+        where: { id: row.id },
+        data: { completedAt: new Date(scheduledAt) },
+      });
+    };
+    const before = await complete('2020-01-05T12:00:00Z');
+    await prisma.teacherProfile.update({
+      where: { userId: teacherIds[0] },
+      data: { payoutCurrency: Currency.EUR },
+    });
+    const after = await complete('2020-01-20T12:00:00Z');
+    expect(before.teacherRateCurrency).toBe('RUB');
+    expect(after.teacherRateCurrency).toBe('EUR');
+
+    await expect(
+      payouts().calculate({ teacherId: teacherIds[0], ...historicalPeriod }),
+    ).rejects.toThrow('different currencies');
+
+    const rubles = await payouts().calculate({
+      teacherId: teacherIds[0],
+      periodStart: '2020-01-01T00:00:00Z',
+      periodEnd: '2020-01-10T00:00:00Z',
+    });
+    const euros = await payouts().calculate({
+      teacherId: teacherIds[0],
+      periodStart: '2020-01-10T00:00:00Z',
+      periodEnd: '2020-02-01T00:00:00Z',
+    });
+    expect([rubles.currency, rubles.totalPay.toString()]).toEqual([
+      'RUB',
+      '50.1',
+    ]);
+    expect([euros.currency, euros.totalPay.toString()]).toEqual([
+      'EUR',
+      '50.1',
+    ]);
   });
 
   it('rejects calculation until the included lesson bonus window has closed', async () => {

@@ -1,5 +1,11 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma, LessonStatus, PayoutStatus } from '../../../generated/client';
+import {
+  Currency,
+  Prisma,
+  LessonStatus,
+  PayoutStatus,
+} from '../../../generated/client';
+import { CURRENCIES } from '../../common/currency';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   LessonsAnalyticsQueryDto,
@@ -33,6 +39,7 @@ export class AnalyticsService {
           studentId: true,
           student: {
             select: {
+              balanceCurrency: true,
               user: { select: { firstName: true, lastName: true } },
             },
           },
@@ -41,16 +48,21 @@ export class AnalyticsService {
           },
           price: true,
           teacherRate: true,
+          teacherRateCurrency: true,
           report: { select: { bonusApplied: true, bonusAmount: true } },
         },
         orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
       }),
       topupWhere
-        ? this.prisma.payment.aggregate({
-            where: topupWhere,
-            _sum: { amount: true },
-          })
-        : Promise.resolve({ _sum: { amount: null } }),
+        ? Promise.all(
+            CURRENCIES.map((balanceCurrency) =>
+              this.prisma.payment.aggregate({
+                where: { ...topupWhere, student: { balanceCurrency } },
+                _sum: { amount: true },
+              }),
+            ),
+          )
+        : null,
     ]);
     const data = lessons.map((lesson) => ({
       id: lesson.id,
@@ -64,7 +76,9 @@ export class AnalyticsService {
       studentName:
         `${lesson.student.user.firstName} ${lesson.student.user.lastName}`.trim(),
       price: lesson.price?.toString() ?? '0',
+      currency: lesson.student.balanceCurrency,
       teacherRate: lesson.teacherRate?.toString() ?? null,
+      teacherRateCurrency: lesson.teacherRateCurrency,
       bonusApplied: lesson.report?.bonusApplied ?? false,
       bonusAmount:
         lesson.report?.bonusApplied && lesson.report.bonusAmount
@@ -73,21 +87,33 @@ export class AnalyticsService {
       courseName: lesson.enrollment.course.name,
     }));
     const zero = new Prisma.Decimal(0);
-    const revenue = lessons.reduce((sum, l) => sum.add(l.price ?? zero), zero);
-    const base = lessons.reduce(
-      (sum, l) => sum.add(l.teacherRate ?? zero),
-      zero,
-    );
-    const bonus = lessons.reduce((sum, l) => {
-      const amount = l.report?.bonusAmount;
-      return l.report?.bonusApplied && amount ? sum.add(amount) : sum;
-    }, zero);
+    const accrued = (lesson: (typeof lessons)[number]) =>
+      (lesson.teacherRate ?? zero).add(
+        (lesson.report?.bonusApplied && lesson.report.bonusAmount) || zero,
+      );
+    // суммы в разных валютах не складываем
+    const [rubles, ...others] = CURRENCIES.map((currency, index) => ({
+      currency,
+      lessonRevenue: lessons
+        .filter((l) => l.student.balanceCurrency === currency)
+        .reduce((sum, l) => sum.add(l.price ?? zero), zero)
+        .toString(),
+      teacherAccrued: lessons
+        .filter((l) => l.teacherRateCurrency === currency)
+        .reduce((sum, l) => sum.add(accrued(l)), zero)
+        .toString(),
+      topUps: topups ? (topups[index]._sum.amount ?? zero).toString() : null,
+    }));
     return {
       summary: {
         completedLessonCount: lessons.length,
-        lessonRevenue: revenue.toString(),
-        teacherAccrued: base.add(bonus).toString(),
-        topUps: topupWhere ? (topups._sum.amount ?? zero).toString() : null,
+        lessonRevenue: rubles.lessonRevenue,
+        teacherAccrued: rubles.teacherAccrued,
+        topUps: rubles.topUps,
+        otherCurrencies: others.filter(
+          ({ lessonRevenue, teacherAccrued, topUps }) =>
+            Number(lessonRevenue) || Number(teacherAccrued) || Number(topUps),
+        ),
       },
       data,
     };
@@ -111,6 +137,7 @@ export class AnalyticsService {
         basePay: true,
         bonusPay: true,
         totalPay: true,
+        currency: true,
         status: true,
         paidAt: true,
       },
@@ -128,6 +155,7 @@ export class AnalyticsService {
         basePay: payout.basePay.toString(),
         bonusPay: payout.bonusPay.toString(),
         totalPay: payout.totalPay.toString(),
+        currency: payout.currency,
         status: payout.status,
         paidAt: payout.paidAt,
       })),
@@ -170,22 +198,34 @@ export class AnalyticsService {
   }
 
   private summarizePayouts(
-    rows: Array<{ status: PayoutStatus; totalPay: Prisma.Decimal }>,
+    rows: Array<{
+      status: PayoutStatus;
+      totalPay: Prisma.Decimal;
+      currency: Currency;
+    }>,
   ) {
-    let total = new Prisma.Decimal(0);
-    let paid = new Prisma.Decimal(0);
-    let pending = new Prisma.Decimal(0);
-    for (const row of rows) {
-      total = total.add(row.totalPay);
-      if (row.status === PayoutStatus.PAID) paid = paid.add(row.totalPay);
-      if (row.status === PayoutStatus.PENDING)
-        pending = pending.add(row.totalPay);
-    }
+    const totals = (currency: Currency) => {
+      const zero = new Prisma.Decimal(0);
+      const own = rows.filter((row) => row.currency === currency);
+      const sum = (status?: PayoutStatus) =>
+        own
+          .filter((row) => !status || row.status === status)
+          .reduce((total, row) => total.add(row.totalPay), zero)
+          .toString();
+      return {
+        totalPayout: sum(),
+        paidPayout: sum(PayoutStatus.PAID),
+        pendingPayout: sum(PayoutStatus.PENDING),
+      };
+    };
     return {
       payoutCount: rows.length,
-      totalPayout: total.toString(),
-      paidPayout: paid.toString(),
-      pendingPayout: pending.toString(),
+      ...totals(Currency.RUB),
+      otherCurrencies: CURRENCIES.filter(
+        (currency) =>
+          currency !== Currency.RUB &&
+          rows.some((row) => row.currency === currency),
+      ).map((currency) => ({ currency, ...totals(currency) })),
     };
   }
 }

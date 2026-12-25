@@ -6,7 +6,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Prisma, LessonStatus, PayoutStatus } from '../../../generated/client';
+import {
+  Currency,
+  Prisma,
+  LessonStatus,
+  PayoutStatus,
+} from '../../../generated/client';
 import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { TelegramNotifier } from '../../common/telegram/telegram.notifier';
@@ -17,6 +22,8 @@ import { paginated, paginationArgs } from '../../common/pagination';
 const payoutInclude = {
   teacher: { include: { user: { omit: { password: true } } } },
 } as const;
+
+type LockedTeacher = { userId: string; payoutCurrency: Currency };
 
 @Injectable()
 export class PayoutsService {
@@ -51,7 +58,7 @@ export class PayoutsService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      await this.lockTeacherProfile(tx, dto.teacherId);
+      const teacher = await this.lockTeacherProfile(tx, dto.teacherId);
 
       const now = new Date();
       if (periodEnd > now) {
@@ -60,7 +67,7 @@ export class PayoutsService {
 
       const calculation = await this.calculatePeriod(
         tx,
-        dto.teacherId,
+        teacher,
         periodStart,
         periodEnd,
         now,
@@ -84,6 +91,7 @@ export class PayoutsService {
             basePay: calculation.basePay,
             bonusPay: calculation.bonusPay,
             totalPay: calculation.totalPay,
+            currency: calculation.currency,
           },
           include: payoutInclude,
         });
@@ -108,6 +116,7 @@ export class PayoutsService {
             periodStart: dto.periodStart,
             periodEnd: dto.periodEnd,
             totalPay: payout.totalPay.toString(),
+            currency: payout.currency,
           },
         },
         tx,
@@ -126,7 +135,7 @@ export class PayoutsService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      await this.lockTeacherProfile(tx, dto.teacherId);
+      const teacher = await this.lockTeacherProfile(tx, dto.teacherId);
 
       const now = new Date();
       if (periodEnd > now) {
@@ -135,7 +144,7 @@ export class PayoutsService {
 
       const calculation = await this.calculatePeriod(
         tx,
-        dto.teacherId,
+        teacher,
         periodStart,
         periodEnd,
         now,
@@ -149,6 +158,7 @@ export class PayoutsService {
         basePay: calculation.basePay.toString(),
         bonusPay: calculation.bonusPay.toString(),
         totalPay: calculation.totalPay.toString(),
+        currency: calculation.currency,
         previewToken: calculation.previewToken,
       };
     });
@@ -287,6 +297,7 @@ export class PayoutsService {
           details: {
             teacherId: payout.teacherId,
             totalPay: payout.totalPay.toString(),
+            currency: payout.currency,
           },
         },
         tx,
@@ -299,17 +310,18 @@ export class PayoutsService {
     tx: Prisma.TransactionClient,
     teacherId: string,
   ) {
-    const profiles = await tx.$queryRaw<{ userId: string }[]>`
-      SELECT "userId" FROM "teacher_profiles" WHERE "userId" = ${teacherId} FOR UPDATE
+    const profiles = await tx.$queryRaw<LockedTeacher[]>`
+      SELECT "userId", "payoutCurrency" FROM "teacher_profiles" WHERE "userId" = ${teacherId} FOR UPDATE
     `;
     if (!profiles.length)
       throw new NotFoundException('Teacher profile not found');
+    return profiles[0];
   }
 
   /** Validates the period and creates a stable token for its calculated amounts. */
   private async calculatePeriod(
     tx: Prisma.TransactionClient,
-    teacherId: string,
+    { userId: teacherId, payoutCurrency: teacherCurrency }: LockedTeacher,
     periodStart: Date,
     periodEnd: Date,
     now: Date,
@@ -362,6 +374,16 @@ export class PayoutsService {
       );
     }
 
+    // ставка и премия занятия всегда в одной валюте
+    const [currency = teacherCurrency, ...otherCurrencies] = new Set(
+      lessons.map((lesson) => lesson.teacherRateCurrency),
+    );
+    if (otherCurrencies.length) {
+      throw new ConflictException(
+        'Period has lessons in different currencies; split it by the date the teacher currency changed',
+      );
+    }
+
     const zero = new Prisma.Decimal(0);
     const amounts = lessons.map((lesson) => ({
       id: lesson.id,
@@ -394,6 +416,7 @@ export class PayoutsService {
           teacherId,
           periodStart.toISOString(),
           periodEnd.toISOString(),
+          currency,
           tokenLessons,
         ]),
       )
@@ -404,6 +427,7 @@ export class PayoutsService {
       basePay,
       bonusPay,
       totalPay: basePay.add(bonusPay),
+      currency,
       previewToken,
     };
   }

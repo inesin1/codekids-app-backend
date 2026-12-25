@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { DailyModule } from '../../common/daily/daily.module';
 import { TelegramModule } from '../../common/telegram/telegram.module';
+import { BalanceForecastService } from './balance-forecast.service';
 import { ClassroomService } from './classroom.service';
 import { LessonsController } from './lessons.controller';
 import { LessonsService } from './lessons.service';
@@ -24,6 +25,7 @@ import { MaterialsService } from './materials.service';
     MaterialsController,
   ],
   providers: [
+    BalanceForecastService,
     ClassroomService,
     LessonsService,
     LessonGenerationService,

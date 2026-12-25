@@ -8,6 +8,7 @@ import { PrismaService } from '../../src/modules/common/prisma/prisma.service';
 import { TelegramNotifier } from '../../src/modules/common/telegram/telegram.notifier';
 import { TelegramService } from '../../src/modules/common/telegram/telegram.service';
 import { CoinsService } from '../../src/modules/core/coins/coins.service';
+import { BalanceForecastService } from '../../src/modules/core/lessons/balance-forecast.service';
 import { LessonsService } from '../../src/modules/core/lessons/lessons.service';
 import { PaymentsService } from '../../src/modules/core/payments/payments.service';
 import { PayoutsService } from '../../src/modules/core/payouts/payouts.service';
@@ -55,7 +56,12 @@ describe('shop orders with PostgreSQL', () => {
       new PaymentsService(prisma, audit),
       notifier,
     );
-    lessons = new LessonsService(prisma, audit, notifier);
+    lessons = new LessonsService(
+      prisma,
+      audit,
+      notifier,
+      new BalanceForecastService(prisma, notifier),
+    );
     payouts = new PayoutsService(prisma, audit, notifier, config);
   });
 

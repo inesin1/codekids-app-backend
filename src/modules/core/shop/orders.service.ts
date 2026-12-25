@@ -39,6 +39,7 @@ const staffOrderSelect = {
   student: {
     select: {
       userId: true,
+      balanceCurrency: true,
       parentName: true,
       user: { select: { firstName: true, lastName: true, contacts: true } },
       enrollments: {

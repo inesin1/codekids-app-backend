@@ -11,6 +11,7 @@ describe('AnalyticsProcessor', () => {
           lessonRevenue: '20.20',
           teacherAccrued: '16.40',
           topUps: '30.00',
+          otherCurrencies: [],
         },
         data: [
           lesson('l1', '10.10', new Date('2026-06-01T09:00:00.000Z')),
@@ -61,6 +62,7 @@ describe('AnalyticsProcessor', () => {
       basePay: '10.10',
       bonusPay: '0.20',
       totalPay: '10.30',
+      currency: 'RUB',
       status: 'PAID',
       paidAt: '2026-07-03T00:00:00.000Z',
     });
@@ -72,6 +74,7 @@ describe('AnalyticsProcessor', () => {
           totalPayout: '20.60',
           paidPayout: '20.60',
           pendingPayout: '0',
+          otherCurrencies: [],
         },
         data: [createPayoutRow('p1'), createPayoutRow('p2')],
       }),

@@ -64,6 +64,8 @@ model TeacherProfile {
   userId String @id
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  payoutCurrency Currency @default(RUB) // валюта ставок; проведённые занятия хранят свою
+
   // Связки «преподаватель — ученик» с индивидуальными ставками
   enrollments       Enrollment[]
   scheduleTemplates ScheduleTemplate[]
@@ -87,12 +89,21 @@ enum LessonPlatform {
   DISCORD
 }
 
+// Валюта баланса и цен занятий ученика, ставок и выплат преподавателя
+enum Currency {
+  RUB
+  EUR
+  USD
+  KZT
+}
+
 model StudentProfile {
   userId String @id
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   parentName     String?
   balance        Decimal @default(0) @db.Decimal(12, 2)
+  balanceCurrency Currency @default(RUB) // после первой операции не меняется
   coinBalance    Int     @default(0)
 
   lessonPlatform LessonPlatform?
@@ -144,10 +155,10 @@ model Enrollment {
   courseId String
   course   Course @relation(fields: [courseId], references: [id])
 
-  // Индивидуальная стоимость занятия для родителя (списание)
+  // Индивидуальная стоимость занятия для родителя (списание), в валюте баланса ученика
   lessonPrice Decimal @db.Decimal(10, 2)
 
-  // Индивидуальная ставка преподавателя за занятие (начисление)
+  // Индивидуальная ставка преподавателя за занятие (начисление), в его валюте
   teacherRate Decimal @db.Decimal(10, 2)
 
   meetingUrl String?
