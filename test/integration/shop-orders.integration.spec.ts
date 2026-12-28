@@ -224,6 +224,26 @@ describe('shop orders with PostgreSQL', () => {
     expect(rejected[0].reason).toBeInstanceOf(ConflictException);
   }
 
+  it('seeds prices for the 60 + 15 scale', async () => {
+    const products = await prisma.shopProduct.findMany({
+      where: { id: { startsWith: 'shop-' } },
+      select: { id: true, price: true },
+    });
+
+    expect(
+      Object.fromEntries(products.map(({ id, price }) => [id, price])),
+    ).toEqual({
+      'shop-free-lesson': 1320,
+      'shop-robux': 800,
+      'shop-steam': 840,
+      'shop-discord-nitro': 720,
+      'shop-minecraft': 1800,
+      'shop-mug': 1120,
+      'shop-mousepad': 880,
+      'shop-merch': null,
+    });
+  });
+
   it('lists the starting products in the order of the spec', async () => {
     const catalog = await new ProductsService(prisma, audit).findForStudent();
 
