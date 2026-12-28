@@ -75,7 +75,7 @@ const SHOP_ORDER_STATUSES = {
   [ShopOrderStatus.NEW]: '⏳ Новый: свяжись с учеником или родителями',
   [ShopOrderStatus.CONFIRMED]: '☎️ Подтверждён',
   [ShopOrderStatus.FULFILLED]: '✅ Выдан',
-  [ShopOrderStatus.CANCELED]: '🚫 Отменён, КодиКоины вернулись',
+  [ShopOrderStatus.CANCELED]: '🚫 Отменён, Коди\u00A0Коины вернулись',
 };
 
 const SHOP_COUNTRIES = { RU: 'Россия', BY: 'Беларусь', KZ: 'Казахстан' };
@@ -85,7 +85,11 @@ const pluralRules = new Intl.PluralRules('ru');
 function formatCoins(amount: number) {
   const form = pluralRules.select(amount);
   const word =
-    form === 'one' ? 'КодиКоин' : form === 'few' ? 'КодиКоина' : 'КодиКоинов';
+    form === 'one'
+      ? 'Коди\u00A0Коин'
+      : form === 'few'
+        ? 'Коди\u00A0Коина'
+        : 'Коди\u00A0Коинов';
   return `${amount} ${word}`;
 }
 

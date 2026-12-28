@@ -189,7 +189,7 @@ export class OrdersService {
           tx,
           order.student.userId,
           enrollment.lessonPrice,
-          'Бесплатный урок за КодиКоины',
+          'Бесплатный урок за Коди\u00A0Коины',
         );
         return { enrollmentId: enrollment.id };
       },
