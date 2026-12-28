@@ -13,13 +13,13 @@ export class AwardCoinsDto {
   @ValidateIf((dto: AwardCoinsDto) => dto.homework == null || dto.work != null)
   @IsInt()
   @Min(1)
-  @Max(10)
+  @Max(60)
   work?: number;
 
   @IsOptional()
   @IsInt()
   @Min(1)
-  @Max(10)
+  @Max(15)
   homework?: number;
 
   @IsOptional()

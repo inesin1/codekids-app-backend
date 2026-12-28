@@ -4,13 +4,14 @@ import { AwardCoinsDto } from './award-coins.dto';
 
 describe('AwardCoinsDto', () => {
   it.each([
-    [{ work: 10, homework: 10 }, true],
+    [{ work: 60, homework: 15 }, true],
     [{ work: 1 }, true],
     [{ homework: 7, comment: 'Сам нашёл ошибку' }, true],
     [{}, false],
     [{ homework: null }, false],
     [{ work: 0 }, false],
-    [{ work: 11 }, false],
+    [{ work: 61 }, false],
+    [{ homework: 16 }, false],
     [{ homework: 2.5 }, false],
     [{ work: '5' }, false],
     [{ work: 5, comment: 'a'.repeat(301) }, false],
