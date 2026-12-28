@@ -378,7 +378,7 @@ describe('TelegramNotifier.shopOrderChanged', () => {
         text: [
           '🛍 <b>Заказ в магазине</b>',
           '👤 Иван &lt;Петров&gt;',
-          '🎁 Кружка CodeKids · 50 коинов',
+          '🎁 Кружка CodeKids · 50 Коди\u00A0Коинов',
           '🌍 Казахстан',
           '',
           '⏳ Новый: свяжись с учеником или родителями',
@@ -390,9 +390,22 @@ describe('TelegramNotifier.shopOrderChanged', () => {
   });
 
   it.each([
+    [1, '1 Коди\u00A0Коин'],
+    [2, '2 Коди\u00A0Коина'],
+    [11, '11 Коди\u00A0Коинов'],
+    [21, '21 Коди\u00A0Коин'],
+  ])('declines the price %i', async (price, expected) => {
+    tx.shopOrder.findUniqueOrThrow.mockResolvedValue({ ...order, price });
+
+    await run();
+
+    expect(enqueue.mock.calls[0][0].text).toContain(`· ${expected}\n`);
+  });
+
+  it.each([
     ['CONFIRMED', '☎️ Подтверждён'],
     ['FULFILLED', '✅ Выдан'],
-    ['CANCELED', '🚫 Отменён, коины вернулись'],
+    ['CANCELED', '🚫 Отменён, Коди\u00A0Коины вернулись'],
   ])('edits the same message on %s', async (status, line) => {
     tx.shopOrder.findUniqueOrThrow.mockResolvedValue({
       ...order,
@@ -408,7 +421,7 @@ describe('TelegramNotifier.shopOrderChanged', () => {
       [
         '🛍 <b>Заказ в магазине</b>',
         '👤 Иван &lt;Петров&gt;',
-        '🎁 Кружка CodeKids · 50 коинов',
+        '🎁 Кружка CodeKids · 50 Коди\u00A0Коинов',
         '',
         line,
       ].join('\n'),

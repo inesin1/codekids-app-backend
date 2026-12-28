@@ -75,10 +75,23 @@ const SHOP_ORDER_STATUSES = {
   [ShopOrderStatus.NEW]: '⏳ Новый: свяжись с учеником или родителями',
   [ShopOrderStatus.CONFIRMED]: '☎️ Подтверждён',
   [ShopOrderStatus.FULFILLED]: '✅ Выдан',
-  [ShopOrderStatus.CANCELED]: '🚫 Отменён, коины вернулись',
+  [ShopOrderStatus.CANCELED]: '🚫 Отменён, Коди\u00A0Коины вернулись',
 };
 
 const SHOP_COUNTRIES = { RU: 'Россия', BY: 'Беларусь', KZ: 'Казахстан' };
+
+const pluralRules = new Intl.PluralRules('ru');
+
+function formatCoins(amount: number) {
+  const form = pluralRules.select(amount);
+  const word =
+    form === 'one'
+      ? 'Коди\u00A0Коин'
+      : form === 'few'
+        ? 'Коди\u00A0Коина'
+        : 'Коди\u00A0Коинов';
+  return `${amount} ${word}`;
+}
 
 const BALANCE_LOW_TITLES = {
   WEEK: '💳 <b>Баланса не хватит на занятия ближайших 7 дней</b>',
@@ -559,7 +572,7 @@ export class TelegramNotifier {
       const text = [
         '🛍 <b>Заказ в магазине</b>',
         `👤 ${fullName(order.student.user)}`,
-        `🎁 ${esc(order.productName)} · ${order.price} коинов`,
+        `🎁 ${esc(order.productName)} · ${formatCoins(order.price)}`,
         ...(order.country ? [`🌍 ${SHOP_COUNTRIES[order.country]}`] : []),
         '',
         SHOP_ORDER_STATUSES[order.status],
